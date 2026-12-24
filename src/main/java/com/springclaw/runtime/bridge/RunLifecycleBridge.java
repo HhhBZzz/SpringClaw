@@ -5,9 +5,11 @@ import com.springclaw.runtime.contract.ContextSnapshot;
 import com.springclaw.runtime.contract.ExecutionDecision;
 import com.springclaw.runtime.contract.RunResult;
 import com.springclaw.runtime.contract.RunState;
+import com.springclaw.runtime.contract.RunStatus;
 import com.springclaw.runtime.lifecycle.RunAcceptance;
 
 import java.time.Instant;
+import java.util.List;
 
 public interface RunLifecycleBridge {
 
@@ -78,4 +80,21 @@ public interface RunLifecycleBridge {
             RunState.Failure failure,
             Instant at
     );
+
+    /** 用户取消终态(spec 2026-11-09-run-cancellation §3.2);已终态抛 IllegalStateException。 */
+    default RunState cancelled(String runId, String reason, Instant at) {
+        return null;
+    }
+
+    /** steering 入账 / 未生效留痕(spec 2026-11-09-run-cancellation §3.3)。 */
+    default void steeringApplied(String runId, List<String> messages, Instant at) {
+    }
+
+    default void steeringDropped(String runId, List<String> messages, String reason, Instant at) {
+    }
+
+    /** run 当前状态查询(缺席/不支持返回 null)——终态投影守卫用。 */
+    default RunStatus currentStatus(String runId) {
+        return null;
+    }
 }

@@ -83,6 +83,7 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
     private final ModelCallExecutor modelCallExecutor;
     private final ConversationAdvisorSupport conversationAdvisorSupport;
     private final LedgerPromptSupport ledgerPromptSupport;
+    private final com.springclaw.runtime.control.RunControlHub runControlHub;
     private final LocalExecutionSupport localExecutionSupport;
     private final ChatResponsePolicyService chatResponsePolicyService;
     private final SseEventBridge sseEventBridge;
@@ -109,6 +110,7 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
                             ToolOrchestrator toolOrchestrator,
                             ModelTransportGuardService modelTransportGuardService,
                             ModelCallExecutor modelCallExecutor,
+                            com.springclaw.runtime.control.RunControlHub runControlHub,
                             LedgerPromptSupport ledgerPromptSupport,
                             ConversationAdvisorSupport conversationAdvisorSupport,
                             LocalExecutionSupport localExecutionSupport,
@@ -125,6 +127,7 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
         this.modelCallExecutor = modelCallExecutor;
         this.conversationAdvisorSupport = conversationAdvisorSupport;
         this.ledgerPromptSupport = ledgerPromptSupport;
+        this.runControlHub = runControlHub;
         this.localExecutionSupport = localExecutionSupport;
         this.chatResponsePolicyService = chatResponsePolicyService;
         this.sseEventBridge = sseEventBridge;
@@ -150,6 +153,7 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
                             ExplicitToolExecutioner explicitToolExecutioner,
                             int maxAgents) {
         this(aiProviderService, toolOrchestrator, modelTransportGuardService, modelCallExecutor,
+                null,
                 new LedgerPromptSupport(false), conversationAdvisorSupport, localExecutionSupport,
                 chatResponsePolicyService, sseEventBridge, chatResultPersister, chatGuardService,
                 lifecycleObserver, explicitToolExecutioner, maxAgents);
@@ -210,10 +214,8 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
             chatResultPersister.persist(context, finalAnswer, result, ChatPersistenceIntent.TERMINAL_RESULT);
             reportResult(context, result, finalAnswer);
 
-            sseEventBridge.sendTrace(emitter, context, "Multi-Agent 循环", "multi-agent", "success",
-                    "Multi-Agent 循环执行完成(" + result.plan() + ")。", 0L);
-            sseEventBridge.sendTrace(emitter, context, "完成", "final", "success",
-                    "已生成最终回答。", 0L);
+            RunCancelledSupport.sendCompletionTraces(sseEventBridge, emitter, context, result,
+                    "Multi-Agent 循环", "multi-agent", "Multi-Agent 循环执行完成(" + result.plan() + ")。");
             releaseLockOnce(context, lockToken, lockReleased);
             sseEventBridge.completeEmitter(emitter);
         } catch (Exception ex) {
@@ -320,6 +322,10 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
                 decomposed = decomposed.subList(0, maxAgents);
             }
             final List<SubTask> subTasks = decomposed;
+            if (runControlHub != null && runControlHub.isCancelled(reqId)) {
+                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界",
+                        "已分解 " + subTasks.size() + " 个子任务,未执行");
+            }
             if (emitter != null) {
                 try {
                     sseEventBridge.sendTrace(emitter, ctx, "Multi-Agent 分解", "multi-agent", "decompose",
@@ -335,6 +341,10 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
                     .toList();
             CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
             List<WorkerResult> results = futures.stream().map(CompletableFuture::join).toList();
+            if (runControlHub != null && runControlHub.isCancelled(reqId)) {
+                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界",
+                        "已执行 " + results.size() + " 个子任务,未聚合");
+            }
 
             // Worker 三段式 trace(主线程 emitter 单线程写,无 SSE 并发竞争)
             if (emitter != null) {

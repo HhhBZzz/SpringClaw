@@ -20,15 +20,18 @@ public enum RunStatus {
     VERIFYING,
     COMPLETED,
     DEGRADED,
-    FAILED;
+    FAILED,
+    CANCELLED;
 
     /**
      * Business-terminal states are immutable: a run reaching one of them must not
      * transition further. {@code WAITING_CONFIRMATION} is intentionally NOT terminal —
      * it is a suspension boundary that resumes into {@code RUNNING} or fails.
+     * {@code CANCELLED} is terminal by user abandonment
+     * (spec 2026-11-09-run-cancellation-and-steering §3.2).
      */
     public boolean isTerminal() {
-        return this == COMPLETED || this == DEGRADED || this == FAILED;
+        return this == COMPLETED || this == DEGRADED || this == FAILED || this == CANCELLED;
     }
 
     /**
@@ -40,10 +43,10 @@ public enum RunStatus {
             case CREATED -> Set.of(CONTEXT_READY, FAILED);
             case CONTEXT_READY -> Set.of(DECIDED, FAILED);
             case DECIDED -> Set.of(RUNNING, FAILED);
-            case RUNNING -> Set.of(WAITING_CONFIRMATION, VERIFYING, FAILED);
-            case WAITING_CONFIRMATION -> Set.of(RUNNING, FAILED);
-            case VERIFYING -> Set.of(DECIDED, COMPLETED, DEGRADED, FAILED);
-            case COMPLETED, DEGRADED, FAILED -> Set.of();
+            case RUNNING -> Set.of(WAITING_CONFIRMATION, VERIFYING, CANCELLED, FAILED);
+            case WAITING_CONFIRMATION -> Set.of(RUNNING, CANCELLED, FAILED);
+            case VERIFYING -> Set.of(DECIDED, COMPLETED, DEGRADED, CANCELLED, FAILED);
+            case COMPLETED, DEGRADED, FAILED, CANCELLED -> Set.of();
         };
     }
 

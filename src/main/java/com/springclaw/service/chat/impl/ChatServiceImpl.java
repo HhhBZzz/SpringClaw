@@ -74,6 +74,7 @@ public class ChatServiceImpl implements ChatService {
     private final RunLifecycleObserver lifecycleObserver;
     private final RunIdentityFactory runIdentityFactory;
     private final LedgerPromptSupport ledgerPromptSupport;
+    private final com.springclaw.runtime.control.RunControlHub runControlHub;
     private final boolean modelLedStreamingEnabled;
     private final boolean basicStreamingEnabled;
     private LocalFileWriteProposalService localFileWriteProposalService;
@@ -102,6 +103,7 @@ public class ChatServiceImpl implements ChatService {
                            RunLifecycleObserver lifecycleObserver,
                            RunIdentityFactory runIdentityFactory,
                            LedgerPromptSupport ledgerPromptSupport,
+                           com.springclaw.runtime.control.RunControlHub runControlHub,
                            @Value("${springclaw.chat.model-led-streaming-enabled:false}") boolean modelLedStreamingEnabled,
                            @Value("${springclaw.chat.basic-streaming-enabled:true}") boolean basicStreamingEnabled) {
         this.aiProviderService = aiProviderService;
@@ -126,6 +128,7 @@ public class ChatServiceImpl implements ChatService {
         this.runIdentityFactory = runIdentityFactory;
         this.ledgerPromptSupport = ledgerPromptSupport == null
                 ? new LedgerPromptSupport(false) : ledgerPromptSupport;
+        this.runControlHub = runControlHub;
         this.modelLedStreamingEnabled = modelLedStreamingEnabled;
         this.basicStreamingEnabled = basicStreamingEnabled;
     }
@@ -135,7 +138,7 @@ public class ChatServiceImpl implements ChatService {
         this.localFileWriteProposalService = localFileWriteProposalService;
     }
 
-    /** 兼容旧 22 参构造(无 ledgerPromptSupport):legacy prompt 路径。 */
+    /** 兼容旧 22 参构造(无 ledgerPromptSupport / RunControlHub):legacy prompt 路径,无取消/转向。 */
     public ChatServiceImpl(AiProviderService aiProviderService,
                            ChatGuardService chatGuardService,
                            OparLoopEngine oparLoopEngine,
@@ -163,7 +166,7 @@ public class ChatServiceImpl implements ChatService {
                 conversationAdvisorSupport, chatContextFactory, chatResultPersister,
                 metaGuardExecutor, toolOrchestrator, actionProposalService, agentRuntimeEngine,
                 engineSelector, localExecutionSupport, sseEventBridge, proposalService,
-                lifecycleObserver, runIdentityFactory, null,
+                lifecycleObserver, runIdentityFactory, null, null,
                 modelLedStreamingEnabled, basicStreamingEnabled);
     }
 
@@ -196,7 +199,7 @@ public class ChatServiceImpl implements ChatService {
                 chatResponsePolicyService, modelTransportGuardService, llmUsageRecordService,
                 conversationAdvisorSupport, chatContextFactory, chatResultPersister,
                 metaGuardExecutor, null, null, null, null, null, null, null, null,
-                new DefaultRunIdentityFactory(), null, false, true);
+                new DefaultRunIdentityFactory(), null, null, false, true);
     }
 
     @Override
@@ -243,6 +246,10 @@ public class ChatServiceImpl implements ChatService {
                 disposable.dispose();
             }
             releaseSessionLockOnce(request.sessionKey(), lockToken, lockReleased);
+            // SSE 生命周期的兜底回收:超时/客户端断开等不经过 persist 的收尾路径不留控制信号条目
+            if (runControlHub != null) {
+                runControlHub.reclaimIfNotCancelled(acceptedRunId);
+            }
         });
         emitter.onTimeout(() -> {
             Disposable disposable = disposableRef.get();
@@ -306,13 +313,23 @@ public class ChatServiceImpl implements ChatService {
                         context.requestId(), context.effectiveUserMessage(),
                         context.responseMode(), Instant.now());
             }
+            if (cancelledBeforeDispatch(acceptedRunId)) {
+                // 未起跑时受理的取消:对所有引擎在此统一生效(不依赖引擎自查)
+                finishCancelledStream(context, cancelledBeforeExecution(context),
+                        request.sessionKey(), lockToken, lockReleased, emitter);
+                return;
+            }
             if (shouldRequestActionConfirmation(context)) {
                 streamActionRequired(context, lockToken, lockReleased, emitter);
                 return;
             }
             if (engine instanceof AgentEngine.StreamableAgentEngine streamable) {
+                registerStreamControl(acceptedRunId, request.sessionKey(), lockToken,
+                        lockReleased, emitter, disposableRef);
                 streamable.stream(context, emitter, lockToken, lockReleased, disposableRef,
                         (ctx, error, em, lt, lr) -> streamBlockingFallback(ctx, error, lt, lr, em));
+                redeliverCancelAfterSubscription(acceptedRunId, request.sessionKey(), lockToken,
+                        lockReleased, emitter, disposableRef);
                 return;
             }
             if (engine instanceof AgentRuntimeEngine runtimeEngine) {
@@ -322,7 +339,13 @@ public class ChatServiceImpl implements ChatService {
             // 非 Streamable 引擎：execute + reflect
             sseEventBridge.sendTrace(emitter, context, "选择能力", "agent", "started", "进入 Agent 执行链路。", 0L);
             sseEventBridge.sendStatus(emitter, "正在执行 Agent");
-            ChatExecutionResult executionResult = runAgentExecution(context);
+            ChatExecutionResult executionResult =
+                    cancelBeforeReflecting(context, runAgentExecution(context));
+            if (RunCancelledSupport.isCancelled(executionResult)) {
+                finishCancelledStream(context, executionResult, context.session().getSessionKey(),
+                        lockToken, lockReleased, emitter);
+                return;
+            }
             emitLocalExecutionTraceIfNeeded(emitter, context, executionResult);
             sseEventBridge.sendTrace(emitter, context, "执行能力", "agent", "success", summarizeExecution(executionResult), 0L);
 
@@ -337,9 +360,11 @@ public class ChatServiceImpl implements ChatService {
             sseEventBridge.sendTrace(emitter, context, "模型整理", "model", "started", "正在基于执行结果生成最终回答。", 0L);
             streamReflectAnswer(context, executionResult, lockToken, lockReleased, emitter, disposableRef);
         } catch (PendingToolApprovalException pending) {
+            runControlHubClear(acceptedRunId);
             handlePendingApproval(emitter, request, lockToken, lockReleased, pending);
         } catch (Exception ex) {
             log.warn("流式聊天启动失败，sessionKey={}, reason={}", request.sessionKey(), ex.getMessage());
+            runControlHubClear(acceptedRunId);
             if (lifecycleObserver != null) {
                 lifecycleObserver.failed(
                         acceptedRunId, "LEGACY_STREAM_FAILED", ex, Instant.now()
@@ -349,6 +374,90 @@ public class ChatServiceImpl implements ChatService {
             releaseSessionLockOnce(request.sessionKey(), lockToken, lockReleased);
             sseEventBridge.completeEmitter(emitter);
         }
+    }
+
+    private boolean cancelledBeforeDispatch(String runId) {
+        return runControlHub != null && runControlHub.isCancelled(runId);
+    }
+
+    /** 未起跑时受理的取消到此才迁移:控制端点记下的取消原因一并落进终态。 */
+    private ChatExecutionResult cancelledBeforeExecution(ChatContext context) {
+        return RunCancelledSupport.cancelledResult(lifecycleObserver, context, "执行前", "",
+                runControlHub == null ? null : runControlHub.cancelReason(context.requestId()));
+    }
+
+    private void runControlHubClear(String runId) {
+        if (runControlHub != null) {
+            runControlHub.clear(runId);
+        }
+    }
+
+    /**
+     * 把在途流的持有引用登记到 Hub(spec 2026-11-09-run-cancellation §3.6):取消时断流并收尾。
+     * 必须在订阅前登记——persist 会清理条目。同步引擎不产生在途流,登记无副作用。
+     */
+    private void registerStreamControl(String runId,
+                                       String sessionKey,
+                                       String lockToken,
+                                       AtomicBoolean lockReleased,
+                                       SseEmitter emitter,
+                                       AtomicReference<Disposable> disposableRef) {
+        if (runControlHub == null) {
+            return;
+        }
+        runControlHub.registerStream(runId, disposableRef, () -> {
+            sseEventBridge.sendStatus(emitter, "任务已取消");
+            sseEventBridge.sendTrace(emitter, runId, "已取消", "control", "skipped",
+                    "任务已被用户取消。", 0L);
+            releaseSessionLockOnce(sessionKey, lockToken, lockReleased);
+            sseEventBridge.completeEmitter(emitter);
+            runControlHub.clear(runId);
+        });
+    }
+
+    /**
+     * 订阅建立后调用:取消若落在「分发前检查之后、流订阅之前」的窗口,登记时引用还是空的,
+     * 断流与收尾都没有发生——这里按取消标记补投递一次。
+     */
+    private void redeliverCancelAfterSubscription(String runId,
+                                                  String sessionKey,
+                                                  String lockToken,
+                                                  AtomicBoolean lockReleased,
+                                                  SseEmitter emitter,
+                                                  AtomicReference<Disposable> disposableRef) {
+        if (runControlHub != null && runControlHub.isCancelled(runId)) {
+            registerStreamControl(runId, sessionKey, lockToken, lockReleased, emitter, disposableRef);
+        }
+    }
+
+    /**
+     * 引擎返回后、发起新的模型调用(整理最终回答)之前:执行期间到达的取消在此生效——
+     * 取消被观察到之后不再发起模型调用,已执行部分以取消结果收尾。
+     */
+    private ChatExecutionResult cancelBeforeReflecting(ChatContext context, ChatExecutionResult result) {
+        if (result == null
+                || RunCancelledSupport.isCancelled(result)
+                || !result.modelEnabled()
+                || StringUtils.hasText(result.reflect())
+                || !cancelledBeforeDispatch(context.requestId())) {
+            return result;
+        }
+        return RunCancelledSupport.cancelledResult(lifecycleObserver, context, "回答整理前",
+                summarizeExecution(result));
+    }
+
+    /** 取消的流式收尾:取消结果照常落库,SSE 以「已取消」结束。 */
+    private void finishCancelledStream(ChatContext context,
+                                       ChatExecutionResult cancelled,
+                                       String sessionKey,
+                                       String lockToken,
+                                       AtomicBoolean lockReleased,
+                                       SseEmitter emitter) {
+        sseEventBridge.sendStatus(emitter, "任务已取消");
+        streamImmediateAnswer(context, cancelled, emitter);
+        RunCancelledSupport.sendCancelledTrace(sseEventBridge, emitter, context);
+        releaseSessionLockOnce(sessionKey, lockToken, lockReleased);
+        sseEventBridge.completeEmitter(emitter);
     }
 
     /**
@@ -482,6 +591,8 @@ public class ChatServiceImpl implements ChatService {
             log.warn("生成动作确认卡失败，sessionKey={}, reason={}", context.session().getSessionKey(), ex.getMessage());
             sseEventBridge.sendError(emitter, chatResponsePolicyService.simplifyFailureReason(ex.getMessage()));
         } finally {
+            // run 挂起等确认:离开执行态,控制信号条目不再需要
+            runControlHubClear(context.requestId());
             releaseSessionLockOnce(context.session().getSessionKey(), lockToken, lockReleased);
             sseEventBridge.completeEmitter(emitter);
         }
@@ -535,9 +646,12 @@ public class ChatServiceImpl implements ChatService {
                                         String lockToken,
                                         AtomicBoolean lockReleased,
                                         SseEmitter emitter) {
+        boolean cancelled = false;
         try {
             sseEventBridge.sendStatus(emitter, "流式通道异常，正在降级整理结果");
-            ChatExecutionResult fallbackResult = runAgentExecution(context);
+            ChatExecutionResult fallbackResult =
+                    cancelBeforeReflecting(context, runAgentExecution(context));
+            cancelled = RunCancelledSupport.isCancelled(fallbackResult);
             String answer = resolveFinalAnswer(context, fallbackResult);
             if (!StringUtils.hasText(answer)) {
                 answer = metaGuardExecutor.fallbackAnswer(
@@ -550,8 +664,12 @@ public class ChatServiceImpl implements ChatService {
             if (lifecycleObserver != null) {
                 lifecycleObserver.resultReturned(context, fallbackResult, answer, Instant.now());
             }
-            sseEventBridge.sendTrace(emitter, context, "降级处理", "fallback", "success",
-                    "已通过现有 Agent 链路整理结果。", 0L);
+            if (cancelled) {
+                RunCancelledSupport.sendCancelledTrace(sseEventBridge, emitter, context);
+            } else {
+                sseEventBridge.sendTrace(emitter, context, "降级处理", "fallback", "success",
+                        "已通过现有 Agent 链路整理结果。", 0L);
+            }
         } catch (Exception fallbackEx) {
             log.warn("流式降级回答失败，sessionKey={}, reason={}", context.session().getSessionKey(), fallbackEx.getMessage());
             if (lifecycleObserver != null) {
@@ -564,7 +682,11 @@ public class ChatServiceImpl implements ChatService {
             sseEventBridge.sendError(emitter, chatResponsePolicyService.simplifyFailureReason(fallbackEx.getMessage()));
         } finally {
             releaseSessionLockOnce(context.session().getSessionKey(), lockToken, lockReleased);
-            sseEventBridge.sendTrace(emitter, context, "完成", "final", "success", "流式请求已结束。", 0L);
+            if (cancelled) {
+                sseEventBridge.sendTrace(emitter, context, "完成", "final", "skipped", "任务已取消。", 0L);
+            } else {
+                sseEventBridge.sendTrace(emitter, context, "完成", "final", "success", "流式请求已结束。", 0L);
+            }
             sseEventBridge.completeEmitter(emitter);
         }
     }
@@ -594,6 +716,8 @@ public class ChatServiceImpl implements ChatService {
             context.messageLedger().appendUser(oparLoopEngine.renderNativeReflectBriefing());
         }
         final org.springframework.ai.chat.model.ChatResponse[] latestStreamResponse = new org.springframework.ai.chat.model.ChatResponse[1];
+        registerStreamControl(context.requestId(), context.assembled().sessionKey(), lockToken,
+                lockReleased, emitter, disposableRef);
         Disposable disposable = conversationAdvisorSupport.apply(
                         ledgerPromptSupport.applyPrompt(
                                 reflectClient.chatClient().prompt(),
@@ -679,6 +803,8 @@ public class ChatServiceImpl implements ChatService {
                 })
                 .subscribe();
         disposableRef.set(disposable);
+        redeliverCancelAfterSubscription(context.requestId(), context.assembled().sessionKey(), lockToken,
+                lockReleased, emitter, disposableRef);
     }
 
     public TaskChatExecutionResult executeTaskMessage(ChatRequest request, boolean persistResult) {
@@ -745,6 +871,7 @@ public class ChatServiceImpl implements ChatService {
                 }
                 throw ex;
             }
+            executionResult = cancelBeforeReflecting(context, executionResult);
             String finalAnswer = resolveFinalAnswer(context, executionResult);
             if (persistResult) {
                 chatResultPersister.persist(context, finalAnswer, executionResult, ChatPersistenceIntent.TERMINAL_RESULT);
@@ -763,6 +890,8 @@ public class ChatServiceImpl implements ChatService {
             );
         } finally {
             chatGuardService.releaseSessionLock(request.sessionKey(), lockToken);
+            // 同步路径没有在途流:run 离开执行态即回收控制信号条目(覆盖 persistResult=false)
+            runControlHubClear(acceptedRunId);
         }
     }
 
@@ -771,6 +900,10 @@ public class ChatServiceImpl implements ChatService {
     }
 
     private ChatExecutionResult executeSelected(ChatContext context, AgentEngine engine) {
+        // 引擎分发前的取消检查:与 ChatServiceImpl 的流式入口共同保证取消对所有引擎生效
+        if (cancelledBeforeDispatch(context.requestId())) {
+            return cancelledBeforeExecution(context);
+        }
         if (engine instanceof AgentRuntimeEngine runtimeEngine) {
             AgentRun run = runtimeEngine.run(context);
             if (sseEventBridge != null) {

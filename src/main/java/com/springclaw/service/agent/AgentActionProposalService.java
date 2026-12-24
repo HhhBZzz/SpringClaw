@@ -151,6 +151,19 @@ public class AgentActionProposalService {
         return new AgentActionProposalResult(proposalId, "CANCELLED", "已取消，未执行任何动作。", Map.of());
     }
 
+    /** run 被取消:作废仍待确认的确认单(归属已在 run 层校验)。返回是否本次作废。 */
+    public boolean cancelPendingForRun(String proposalId) {
+        AgentActionProposal proposal = StringUtils.hasText(proposalId)
+                ? proposals.get(proposalId.trim()) : null;
+        if (proposal == null || !"PENDING".equalsIgnoreCase(proposal.status())) {
+            return false;
+        }
+        proposals.put(proposal.proposalId(), withStatus(proposal, "CANCELLED"));
+        recordProposalTrace(proposal, "api", "skipped", "confirmation.cancelled",
+                "run 已取消，未执行任何动作");
+        return true;
+    }
+
     private AgentActionProposal requirePendingProposal(String proposalId, String username, String roleCode) {
         AgentActionProposal proposal = requireAccessibleProposal(proposalId, username, roleCode);
         if (!"PENDING".equalsIgnoreCase(proposal.status())) {

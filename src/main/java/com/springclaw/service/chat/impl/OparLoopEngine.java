@@ -238,6 +238,11 @@ public class OparLoopEngine implements AgentEngine {
                                 decision, chatContext, activeClient, steps),
                         new com.springclaw.service.agent.kernel.LoopContext(chatContext, loopKernel));
 
+        if (outcome.cancelled()) {
+            return RunCancelledSupport.cancelledResult(lifecycleObserver, chatContext, "步边界",
+                    buildActionTrace(steps));
+        }
+
         // 降级终局(plan/act 失败)由 state 携带取回,保持原 return-in-loop 语义
         OparState finalState = (OparState) outcome.finalState();
         if (finalState != null && finalState.degradedResult != null) {

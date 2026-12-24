@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -53,6 +54,32 @@ class AgentActionProposalServiceTest {
         assertThat(result.status()).isEqualTo("CONFIRMED");
         assertThat(result.result()).containsEntry("taskId", "task-1");
         verify(taskService).createTask(eq("u1"), any(TaskUpsertCommand.class));
+    }
+
+    @Test
+    void proposalVoidedByRunCancellationCanNoLongerCreateTheTask() {
+        TaskDraftService draftService = mock(TaskDraftService.class);
+        ScheduledTaskService taskService = mock(ScheduledTaskService.class);
+        TaskCreationDraft draft = new TaskCreationDraft(
+                "网页抓取 - 每天 09:00", "preset", "DAILY@09:00", "每天 09:00", "skill", "web_crawler",
+                "每天 9 点抓网页", "api", "NONE", "", false, "", "将创建任务"
+        );
+        when(draftService.parseDraft(eq("u1"), eq("api"), any())).thenReturn(draft);
+        AgentActionProposalService service = new AgentActionProposalService(
+                draftService, taskService, new ToolRiskPolicyService(), new ObjectMapper());
+        AgentActionProposal proposal = service.createProposal(
+                "s1", "api", "u1", "USER", "req-1", "每天 9 点抓网页",
+                new AgentDecision("scheduled_task", "task_draft", List.of("scheduled-task"), "side_effect", true, "定时任务")
+        );
+
+        // run 被取消:待确认单作废,确认入口随之关闭
+        assertThat(service.cancelPendingForRun(proposal.proposalId())).isTrue();
+        assertThat(service.cancelPendingForRun(proposal.proposalId())).isFalse();
+        assertThat(service.cancelPendingForRun("absent")).isFalse();
+        assertThatThrownBy(() -> service.confirm(proposal.proposalId(), "u1", "USER", "s1"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已经处理");
+        verify(taskService, never()).createTask(anyString(), any());
     }
 
     @Test

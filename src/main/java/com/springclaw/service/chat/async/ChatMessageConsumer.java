@@ -3,6 +3,7 @@ package com.springclaw.service.chat.async;
 import com.springclaw.dto.chat.ChatRequest;
 import com.springclaw.dto.chat.ChatResponse;
 import com.springclaw.runtime.contract.RunState;
+import com.springclaw.runtime.contract.RunStatus;
 import com.springclaw.runtime.contract.SessionAccessClaim;
 import com.springclaw.runtime.lifecycle.RunStateRepository;
 import com.springclaw.service.chat.AcceptedChatCommand;
@@ -53,6 +54,17 @@ public class ChatMessageConsumer {
                     message.requestId(), ex.getMessage());
             throw new AmqpRejectAndDontRequeueException("canonical validation failed: " + message.requestId(), ex);
         }
+        if (canonicalRun.status() == RunStatus.CANCELLED) {
+            // run 已是 CANCELLED(典型为消息重投,或前次投递期间被取消):不重复执行,直接投影取消终态
+            log.info("异步任务对应的 run 已取消,跳过执行: requestId={}", message.requestId());
+            try {
+                publish(asyncChatResultStore.markCompleted(message,
+                        "任务已取消(排队期间取消,未执行)。", ""));
+            } catch (RuntimeException ex) {
+                log.warn("取消结果下发异常: requestId={}, reason={}", message.requestId(), ex.getMessage());
+            }
+            return;
+        }
         try {
             ChatResponse response = chatService.chat(new AcceptedChatCommand(
                     message.requestId(),
@@ -65,25 +77,27 @@ public class ChatMessageConsumer {
                             message.paradigm()
                     )
             ));
-            AsyncChatResultPayload payload = asyncChatResultStore.markCompleted(
+            publish(asyncChatResultStore.markCompleted(
                     message,
                     response.answer(),
                     response.model()
-            );
-            chatMessageProducer.sendResponse(payload);
-            messagingTemplate.convertAndSend("/topic/chat/" + payload.requestId(), payload);
+            ));
         } catch (Exception ex) {
             // 处理失败（模型超时等）：记录失败结果给用户后正常 ack，不重排（避免重复处理/重复扣费）；
             // 错误文案固定化，避免底层异常细节（host/超时）透传给用户
             log.warn("异步聊天处理失败: requestId={}, reason={}", message.requestId(), ex.getMessage());
             AsyncChatResultPayload payload = asyncChatResultStore.markFailed(message, "处理失败，请联系管理员");
             try {
-                chatMessageProducer.sendResponse(payload);
-                messagingTemplate.convertAndSend("/topic/chat/" + payload.requestId(), payload);
+                publish(payload);
             } catch (Exception sendEx) {
                 log.warn("异步失败结果下发异常: requestId={}, reason={}", message.requestId(), sendEx.getMessage());
             }
         }
+    }
+
+    private void publish(AsyncChatResultPayload payload) {
+        chatMessageProducer.sendResponse(payload);
+        messagingTemplate.convertAndSend("/topic/chat/" + payload.requestId(), payload);
     }
 
     private void requireMatchingAcceptance(

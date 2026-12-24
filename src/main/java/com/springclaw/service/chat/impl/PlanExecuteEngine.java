@@ -208,10 +208,8 @@ public class PlanExecuteEngine implements AgentEngine.StreamableAgentEngine {
             chatResultPersister.persist(context, finalAnswer, result, ChatPersistenceIntent.TERMINAL_RESULT);
             reportResult(context, result, finalAnswer);
 
-            sseEventBridge.sendTrace(emitter, context, "Plan-Execute 循环", "plan-execute", "success",
-                    "Plan-Execute 循环执行完成(" + result.plan() + ")。", 0L);
-            sseEventBridge.sendTrace(emitter, context, "完成", "final", "success",
-                    "已生成最终回答。", 0L);
+            RunCancelledSupport.sendCompletionTraces(sseEventBridge, emitter, context, result,
+                    "Plan-Execute 循环", "plan-execute", "Plan-Execute 循环执行完成(" + result.plan() + ")。");
             releaseLockOnce(context, lockToken, lockReleased);
             sseEventBridge.completeEmitter(emitter);
         } catch (Exception ex) {
@@ -298,6 +296,10 @@ public class PlanExecuteEngine implements AgentEngine.StreamableAgentEngine {
                                     activeClient, tracker, plan, executedSteps),
                             new com.springclaw.service.agent.kernel.LoopContext(ctx, loopKernel));
 
+            if (outcome.cancelled()) {
+                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界",
+                        "已执行 " + executedSteps.size() + " 个计划步");
+            }
             PlanExecuteState s = (PlanExecuteState) outcome.finalState();
             if (outcome.terminalBySpec()) {
                 return s.terminalResult != null ? s.terminalResult : finalResult(

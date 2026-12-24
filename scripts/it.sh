@@ -140,10 +140,14 @@ log "running: $*"
 
 # 命令放后台再 wait:这样命令运行期间 trap 也能执行,只给本脚本发的 TERM / INT / HUP 会转成 TERM 发给命令。
 # 后台任务自己忽略 INT,所以不能原样转发。wait 被信号打断后会提前返回,所以要循环到命令真的退出。
+# 循环以 wait 起头而不是先检查进程还在不在:命令若已退出并被回收,那样的检查会直接失败,退出状态就被吞成 0。
 CHILD=
 trap 'kill -TERM "$CHILD" 2>/dev/null || true' HUP INT TERM
 "$@" <&0 &
 CHILD=$!
 STATUS=0
-while kill -0 "$CHILD" 2>/dev/null; do wait "$CHILD" || STATUS=$?; done
+until wait "$CHILD"; do
+  STATUS=$?
+  kill -0 "$CHILD" 2>/dev/null || break
+done
 exit "$STATUS"

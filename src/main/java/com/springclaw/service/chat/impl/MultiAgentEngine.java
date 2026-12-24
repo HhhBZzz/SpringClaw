@@ -103,6 +103,8 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
     private final BeanOutputConverter<TaskDecomposition> decomposeOutputConverter =
             new BeanOutputConverter<>(TaskDecomposition.class);
 
+    // 存在兼容构造器时,Spring 需要显式标注注入用的构造器
+    @org.springframework.beans.factory.annotation.Autowired
     public MultiAgentEngine(AiProviderService aiProviderService,
                             ToolOrchestrator toolOrchestrator,
                             ModelTransportGuardService modelTransportGuardService,

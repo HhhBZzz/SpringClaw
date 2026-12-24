@@ -86,6 +86,8 @@ public class ReActEngine implements AgentEngine.StreamableAgentEngine {
     private final AgentLoopKernel loopKernel;
     private final int maxReactSteps;
 
+    // 存在兼容构造器时,Spring 需要显式标注注入用的构造器
+    @org.springframework.beans.factory.annotation.Autowired
     public ReActEngine(AiProviderService aiProviderService,
                        ToolOrchestrator toolOrchestrator,
                        ModelTransportGuardService modelTransportGuardService,

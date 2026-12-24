@@ -209,5 +209,7 @@ springclaw.context.compaction-keep-recent-messages: 6
 
 - 流式引擎(reactor 线程执行工具)读不到 ThreadLocal recorder→工具轮不入账(单发 run 无步间需求,降级为纯文本历史,不报错)。
 - 跨 run 工具轮不重建(种子仅 USER/ASSISTANT 原文)——TOOL_REQUESTED/SUCCEEDED 事件 payload 不含 args/结果,富化后可作 v2。
-- legacy 测试构造点注入 `new LedgerPromptSupport(false)`——既有 prompt 文本断言全部保留为 legacy 语义;native 路径由新增 5 个测试类(38 用例)覆盖。
-- 全量回归:Redis/MySQL 依赖的 6 个 @SpringBootTest 类在本机无服务环境下失败(基线 main 同样失败,已验证,非本改革回归)。
+- legacy 测试构造点注入 `new LedgerPromptSupport(false)`——既有 prompt 文本断言全部保留为 legacy 语义;native 路径由新增 5 个测试类(26 用例)覆盖。
+- 全量回归(隔离环境:docker MySQL/Redis/RabbitMQ):1211 tests,0 failures,0 errors;应用可启动(`Started SpringClawApplication`,health UP)。
+- **启动缺陷(已修)**:四引擎加兼容构造器后有两个 public 构造器且均未标 `@Autowired`,Spring 报 `No default constructor found`,上下文无法加载、应用无法启动。在无服务的本机环境下 `@SpringBootTest` 类在 Redis/MySQL 连接阶段即失败,掩盖了该缺陷——此前"基线同样失败,非本改革回归"的结论对这几个类不成立。修复:四引擎主构造器标注 `@Autowired`。
+- 教训:含 `@SpringBootTest` 的回归必须在数据服务可用的环境里跑到 0 error 才算验证了装配。

@@ -97,6 +97,8 @@ public class ReflexionEngine implements AgentEngine.StreamableAgentEngine {
     private final BeanOutputConverter<ReflectionResult> reflectionOutputConverter =
             new BeanOutputConverter<>(ReflectionResult.class);
 
+    // 存在兼容构造器时,Spring 需要显式标注注入用的构造器
+    @org.springframework.beans.factory.annotation.Autowired
     public ReflexionEngine(AiProviderService aiProviderService,
                            ToolOrchestrator toolOrchestrator,
                            ModelTransportGuardService modelTransportGuardService,

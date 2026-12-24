@@ -99,6 +99,8 @@ public class PlanExecuteEngine implements AgentEngine.StreamableAgentEngine {
      */
     private final BeanOutputConverter<Plan> planOutputConverter = new BeanOutputConverter<>(Plan.class);
 
+    // 存在兼容构造器时,Spring 需要显式标注注入用的构造器
+    @org.springframework.beans.factory.annotation.Autowired
     public PlanExecuteEngine(AiProviderService aiProviderService,
                              ToolOrchestrator toolOrchestrator,
                              ModelTransportGuardService modelTransportGuardService,

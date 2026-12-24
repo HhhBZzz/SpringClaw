@@ -122,8 +122,8 @@ kernel 引擎(Autonomous/Opar/ReAct/Reflexion/PlanExecute)在 runLoop 返回
 
 | 端点 | 请求 | 成功响应 | 拒绝(业务码) |
 |---|---|---|---|
-| `POST /api/chat/runs/{runId}/cancel` | `{reason?}` | `{runId, status, cancelled}` | 未登录 40101;run 缺席 40074;归属不符 40073(ADMIN 放行) |
-| `POST /api/chat/runs/{runId}/steer` | `{message}` | `{runId, queued}` | 40101/40074/40073 同上;状态或受理不满足 40075 |
+| `POST /api/chat/runs/{runId}/cancel` | `{reason?}` | `{runId, status, cancelled}` | 未登录 40111(鉴权拦截器);run 缺席 40074;归属不符 40073(ADMIN 放行) |
+| `POST /api/chat/runs/{runId}/steer` | `{message}` | `{runId, queued}` | 40111/40074/40073 同上;状态或受理不满足 40075 |
 
 BusinessException 经 GlobalExceptionHandler 返回 HTTP 200 + 业务码(不是 403/404)。
 
@@ -185,6 +185,8 @@ canonical 里的取消原因(缺省"任务已取消");`markCompleted` 保留取�
 8. 取消得到的回答(已完成部分)照常 persist 并进入会话历史。
 9. 前端本批次未接线:没有 cancel/steer 入口,CANCELLED 的展示沿用既有状态渲染;
    trace 的取消终态以 `skipped` 呈现,不会出现一直转圈的步骤。
+10. 中途控制需要先拿到 runId:`/stream` 的 meta 事件与 `/async` 的受理响应会带上;
+    同步 `/send` 的调用方要到响应返回才知道 runId,只能事后取消(幂等返回当前状态)。
 
 ## 5. 测试
 
@@ -222,5 +224,18 @@ spec → 实现(主代码 + 测试)→ 验证记录。
 
 ### 验证
 
-- 新增 59 个用例(5 个新测试类 51 个 + 既有测试类 8 个)。
-- 全量回归与端到端结果见后续「验证记录」提交。
+- 单元/集成回归(隔离的 MySQL 3307 / Redis 6380 / RabbitMQ 5673):`mvn -o test`
+  1270 个用例,0 失败 0 错误;其中新增 59 个(5 个新测试类 51 个 + 既有测试类 8 个)。
+  含 `@SpringBootTest` 的用例在此环境全部通过——多构造器 bean 的注入构造器均已标注
+  `@Autowired`(变基带入 feat/native-context-ledger@23f27c66)。
+- 端到端(真实应用 + 假模型桩 + MySQL lifecycle store,49 项检查全过):
+  - steer:ReAct 第 1 步在途时两条 steer 均受理,下一步模型请求含两条 `[用户补充] …`(先进先出),
+    `STEERING_APPLIED` 落库一次,run 正常 COMPLETED;空白/超长/完成后转向均 40075。
+  - cancel:第 1 步在途时取消,端点 0.07 s 返回 `{status: CANCELLED, cancelled: true}`;
+    流以「已取消 / skipped」结束并给出已完成部分,此后无模型调用;库中状态 CANCELLED、
+    原因保留,`RUN_CANCELLED` 与 `turn.completed(CANCELLED)` 各一条,重复取消不新增事件。
+  - 在途流式:取消后流立即关闭(自然结束需约 20 s),模型侧观察到客户端断开。
+  - 异步:排队期间取消(状态 CREATED)→ 载荷 CANCELLED 且带原因;单次模型调用期间取消 →
+    载荷 CANCELLED 并保留已产出的回答。
+  - 归属与鉴权:未登录 40111、run 缺席 40074、非归属 40073、ADMIN 可取消他人 run;
+    不受控的流照常 COMPLETED(回归)。

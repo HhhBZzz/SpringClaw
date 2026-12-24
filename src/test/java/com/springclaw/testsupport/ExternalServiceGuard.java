@@ -19,15 +19,33 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 测试上下文把 MySQL / Redis / RabbitMQ 指向回环地址的默认端口时,在创建任何 bean 之前拒绝启动。 */
-final class ExternalServiceGuard implements BeanFactoryPostProcessor {
+/**
+ * 测试上下文把 MySQL / Redis / RabbitMQ 指向回环地址的默认端口时,在创建任何 bean 之前拒绝启动。
+ * 不经 Spring 上下文、自己建客户端的测试用 {@link #refuseDefaultEndpoint} 过同一条规则。
+ */
+public final class ExternalServiceGuard implements BeanFactoryPostProcessor {
 
     private static final Pattern HOST_AND_PORT = Pattern.compile("^(?<host>\\[[^\\]]+]|[^:]+)(?::(?<port>\\d+))?$");
+
+    private static final String ADVICE = "Default ports on the loopback interface belong to real services, not to "
+            + "tests. Run the tests through scripts/it.sh, or point MYSQL_PORT, REDIS_PORT, "
+            + "SPRINGCLAW_REDISSON_ADDRESS and RABBITMQ_PORT at services you created for testing.";
 
     private final Environment env;
 
     ExternalServiceGuard(Environment env) {
         this.env = env;
+    }
+
+    /**
+     * {@code address} 是测试自己要连的 URL;指向回环地址的默认端口时抛 {@link IllegalStateException}。
+     */
+    public static void refuseDefaultEndpoint(String address, String service, int defaultPort) {
+        List<String> refused = defaultEndpoints(address, service, defaultPort);
+        if (!refused.isEmpty()) {
+            throw new IllegalStateException("Refusing to connect to " + String.join(", ", refused)
+                    + " from a test. " + ADVICE);
+        }
     }
 
     @Override
@@ -62,9 +80,7 @@ final class ExternalServiceGuard implements BeanFactoryPostProcessor {
 
         if (!refused.isEmpty()) {
             throw new IllegalStateException("Refusing to start a test context that would connect to "
-                    + String.join(", ", refused) + ". Default ports on the loopback interface belong to real "
-                    + "services, not to tests. Run the tests through scripts/it.sh, or point MYSQL_PORT, "
-                    + "REDIS_PORT, SPRINGCLAW_REDISSON_ADDRESS and RABBITMQ_PORT at services you created for testing.");
+                    + String.join(", ", refused) + ". " + ADVICE);
         }
     }
 

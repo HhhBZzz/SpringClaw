@@ -259,6 +259,25 @@ class ExternalServiceGuardTest {
                 .isSameAs(first.getTestContext().getApplicationContext());
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "redis://127.0.0.1:6379  | Redis at 127.0.0.1:6379",
+            "redis://127.0.0.1       | Redis at 127.0.0.1:6379",
+            "redis://localhost:6379 | Redis at localhost:6379",
+    })
+    void refusesDefaultLoopbackEndpointsForClientsBuiltOutsideASpringContext(String address, String expected) {
+        assertThatThrownBy(() -> ExternalServiceGuard.refuseDefaultEndpoint(address, "Redis", 6379))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(expected)
+                .hasMessageContaining("scripts/it.sh");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"redis://127.0.0.1:16379", "redis://db.example.com:6379"})
+    void letsClientsBuiltOutsideASpringContextUseOtherEndpoints(String address) {
+        ExternalServiceGuard.refuseDefaultEndpoint(address, "Redis", 6379);
+    }
+
     private void guard() {
         // 只带上本用例设置的属性,避免运行环境里的同名变量(例如 scripts/it.sh 导出的)参与判断。
         MockEnvironment configured = new MockEnvironment();

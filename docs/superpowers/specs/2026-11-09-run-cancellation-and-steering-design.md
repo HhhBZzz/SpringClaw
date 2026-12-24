@@ -23,7 +23,7 @@
 | 状态机 | CANCELLED 终态;RUNNING/WAITING_CONFIRMATION/VERIFYING → CANCELLED。尚未起跑的 run(CREATED/CONTEXT_READY/DECIDED)受理时不迁移,由引擎分发前的检查点统一迁移 |
 | 取消原因 | 受理端点把原因写进 canonical(Failure("CANCELLED", reason));之后的幂等重入不覆盖 |
 | 终态投影守卫 | resultReturned/failed 先查当前状态,已终态则跳过投影;投影期间被并发迁入终态时重查后跳过,不算执行失败 |
-| turn 收口 | 取消迁移生效即发 `turn.completed(outcome=CANCELLED)`;其后的 resultReturned/failed 不再重复收口——流被 dispose 断开的取消同样有完整的 turn |
+| turn 收口 | 取消迁移生效即发 `turn.completed(outcome=CANCELLED)`;其后的 resultReturned/failed 不再重复收口——流被 dispose 断开的取消同样有完整的 turn。cancelled / resultReturned / failed 三条收口路径在同一把 run 级锁内整段执行,取消与完成/失败并发时 turn 只收口一次 |
 | 信号注册表 | RunControlHub:进程内 ConcurrentHashMap(单实例边界,与 InMemory lifecycle store 同边界);取消标记 + steering 队列 + 单发流式 Disposable 钩子 |
 | steering 语义 | 仅原生账本路径。kernel 循环入口开放受理,步边界 drain → 账本 appendUser(逐条)+ `steering.applied`;循环收口与受理互斥,已受理却没赶上步边界的消息发 `steering.dropped` |
 | 长调用中断 | v1 不中断在途模型调用(下一个检查点生效);单发流式引擎经 Disposable 即时断流 |
@@ -72,6 +72,10 @@ RunControlHub {
 - RunLifecycleObserver.cancelled(runId, reason, at):迁移成功即 turnCompleted(CANCELLED)
   并返回 true;迁移未生效(已终态)返回 false。
 - RunLifecycleObserver.currentStatus(runId):状态查询(缺席或查询失败返回 null)——终态守卫用。
+- 终态互斥:cancelled / resultReturned / failed 都是「读状态 → 收口 turn → 提交终态」,三条路径在
+  按 runId 分条(64 条)的锁内整段执行。取消(控制端点线程)与完成/失败(引擎线程)并发时先进入者
+  决定终态与唯一的 turn 收口,后到者读到终态即让路——不会以 CANCELLED、COMPLETE 两种顺序各收口
+  一次,失败投影也不会撞上已取消的 run 而抛异常。事件顺序不变。
 
 ### 3.3 kernel 步前检查与 steering(AgentLoopKernel)
 
@@ -113,6 +117,9 @@ kernel 引擎(Autonomous/Opar/ReAct/Reflexion/PlanExecute)在 runLoop 返回
 
 - 结果:`plan = "RUN_CANCELLED: 用户取消(stage)。"`,`modelEnabled=false`,
   回答为"任务已取消。以下是取消前已完成的部分:…"(没有已执行步骤时如实说明)。
+- 已完成步骤摘要按引擎取各自的进度:ReAct / Opar 为行动轨迹,Autonomous 为步骤概要,PlanExecute
+  为已执行的计划步数,MultiAgent 为已分解 / 已执行的子任务数,Reflexion 为已完成的尝试次数 +
+  最近一次回答 + 累积反思。
 - 同一次调用内幂等地再次断言取消(`observer.cancelled`):控制端点已迁移时静默返回 false。
 - 之后的 persist / 会话锁 / SSE 收尾走各引擎原有代码。
 
@@ -186,7 +193,12 @@ canonical 里的取消原因(缺省"任务已取消");`markCompleted` 保留取�
    尚未被步边界消费的 steering 消息会丢失,且不留 `steering.dropped`。
 7. 对「没有引擎在跑的陈旧 RUNNING run」(如重启后遗留)取消,会在 Hub 留下一个小条目
    直到进程重启。
-8. 取消得到的回答(已完成部分)照常 persist 并进入会话历史。
+8. 取消结果的落库分两种情况。引擎**返回**了取消结果时(kernel 引擎的步边界取消、「执行前」与
+   「回答整理前」检查点、异步链路),取消结果连同已完成部分照常 persist 并进入会话历史。
+   **单发流式引擎(Basic / ModelLed)与回答整理流在途取消**时只断流并发收尾事件,已经流到
+   客户端的片段不落库、不产生 `assistant.answer`——会话历史里这一轮只有用户消息;对比之下,
+   模型侧中途出错时同样的片段会带「生成中断」提示保留。要不要像出错时一样保留用户取消前的
+   片段,是产品取舍,尚未决定。
 9. 前端本批次未接线:没有 cancel/steer 入口,CANCELLED 的展示沿用既有状态渲染;
    trace 的取消终态以 `skipped` 呈现,不会出现一直转圈的步骤。
 10. 中途控制需要先拿到 runId:`/stream` 的 meta 事件与 `/async` 的受理响应会带上;
@@ -201,13 +213,16 @@ canonical 里的取消原因(缺省"任务已取消");`markCompleted` 保留取�
 | AgentLoopKernelCancelSteeringTest(7) | 步前取消短路、steering 步边界入账、legacy 路径不开放受理、没赶上步边界的 `steering.dropped`、取消后排队消息不应用、循环异常仍收口 |
 | ChatServiceImplRunCancellationTest(10) | 执行链路:分发前取消(保留受理原因)、回答整理前截断、已产出回答不被改写、取消后引擎失败仍为 CANCELLED、取消与完成投影竞态(经变异验证)、流式分发前取消、步边界取消、在途流断流、订阅窗口补投递、取消受理后客户端断开仍被观察 |
 | AutonomousLoopEngineStepBoundaryTest(+2) | 引擎把 `LoopOutcome.cancelled()` 映射成取消结果:execute 与 stream(无成功收尾 trace) |
+| RunLifecycleObserverIntegrationTest(+3) | 取消与完成/失败并发只收口一次:取消落在状态读取之后、turn 收口之后、失败路径的状态读取之后 |
+| ReflexionEngineTest(+2) | 步边界取消带出已完成的尝试(次数、最近一次回答、累积反思);首次尝试前取消仍为占位语 |
 | ChatControllerRunControlTest(5) | 端点:登录态、透传原因/身份/ADMIN、归属与状态错误保留业务码 |
 | 既有测试类(+6) | 内存型确认单被取消作废后不能再建任务;异步结果:完成/失败两条路径都投影 CANCELLED;排队期间取消的消息不执行;persist 在终态与挂起时清理 Hub;gateway 执行前守卫 |
 
 ## 6. 提交结构
 
 分支 `feat/run-cancellation`,堆叠于 feat/native-context-ledger 之上:
-spec → 实现(主代码 + 测试)→ 验证记录。
+spec → 实现(主代码 + 测试)→ 验证记录 → 评审修复(客户端断开不丢已受理的取消 →
+终态互斥 → Reflexion 取消进度)→ 验证记录。
 
 ## 附录 A: 实施结果
 
@@ -216,10 +231,10 @@ spec → 实现(主代码 + 测试)→ 验证记录。
 | 件 | 内容 |
 |---|---|
 | 状态机 | RunStatus.CANCELLED(终态;RUNNING/WAITING_CONFIRMATION/VERIFYING→CANCELLED);事件 run.cancelled / steering.applied / steering.dropped |
-| RunCoordinator / Observer | cancelled + statusOf + steeringApplied / steeringDropped;cancelled 迁移成功即收口 turn |
+| RunCoordinator / Observer | cancelled + statusOf + steeringApplied / steeringDropped;cancelled 迁移成功即收口 turn;cancelled / resultReturned / failed 在同一把 run 级锁内收口 |
 | RunControlHub | 进程内信号注册表:幂等取消、steer 队列(上限 8)、受理与收口互斥、流式断流钩子(至多一次)、SSE 结束时保留已受理取消的兜底回收 |
 | kernel | 步前取消短路(LoopOutcome.cancelled)+ steering drain;循环入口开放受理、finally 收口 |
-| 引擎映射 | RunCancelledSupport;Autonomous/Opar/ReAct/Reflexion/PlanExecute 接 outcome.cancelled();MultiAgent 分解后/join 后两处检查点 |
+| 引擎映射 | RunCancelledSupport;Autonomous/Opar/ReAct/Reflexion/PlanExecute 接 outcome.cancelled();MultiAgent 分解后/join 后两处检查点;各引擎带出已完成的进度(见 3.5) |
 | ChatServiceImpl | 「执行前」「回答整理前」检查点;流式登记、补投递、onCompletion 兜底回收(不丢已受理的取消) |
 | API | cancel / steer 端点 + RunControlService(归属校验、迁移时机、挂起态作废授权单) |
 | 投影守卫 | resultReturned / failed 终态守卫 + 投影期间竞态重查 |
@@ -228,10 +243,22 @@ spec → 实现(主代码 + 测试)→ 验证记录。
 
 ### 验证
 
-- 单元/集成回归(隔离的 MySQL 3307 / Redis 6380 / RabbitMQ 5673):`mvn -o test`
-  1273 个用例,0 失败 0 错误;其中新增 62 个(5 个新测试类 54 个 + 既有测试类 8 个)。
+- 单元/集成回归(隔离的 MySQL 3307 / Redis 6380 / RabbitMQ 5673):`mvn -o clean test`(代码
+  最终提交 2b8f7bea)1278 个用例,0 失败 0 错误;其中新增 67 个(5 个新测试类 54 个 + 既有
+  测试类 13 个)。
   含 `@SpringBootTest` 的用例在此环境全部通过——多构造器 bean 的注入构造器均已标注
   `@Autowired`(变基带入 feat/native-context-ledger@23f27c66)。
+- 评审修复(2026-12-25,对照当前代码逐条核实后处理):
+  - turn 重复收口:取消与完成/失败各自「读状态 → 收口 turn → 提交终态」且互不排斥。修复前
+    三个并发用例分别得到两次收口(`CANCELLED`、`COMPLETE` 两种顺序)与逃逸的
+    `IllegalStateException: terminal run state is immutable: CANCELLED`;加 run 级终态互斥后
+    只收口一次(3.2)。
+  - Reflexion 步边界取消:原先传空进度摘要,结果写「（尚无已执行步骤）」;现在带出已完成的
+    尝试次数、最近一次回答与累积反思。
+  - 未处理、登记为边界 8:单发流式在途取消不保留已流出的片段(产品取舍)。
+- 修复后复跑端到端(真实应用 + 假模型桩,代码提交 2b8f7bea):49 项全过;取消受理后断开
+  (正常断开、强制中断)均无后续模型调用,`turn.completed` 各只有一条;只断开不取消的 run
+  照常 COMPLETED。
 - 端到端(真实应用 + 假模型桩 + MySQL lifecycle store,49 项检查全过):
   - steer:ReAct 第 1 步在途时两条 steer 均受理,下一步模型请求含两条 `[用户补充] …`(先进先出),
     `STEERING_APPLIED` 落库一次,run 正常 COMPLETED;空白/超长/完成后转向均 40075。

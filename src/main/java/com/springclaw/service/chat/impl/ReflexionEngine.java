@@ -295,7 +295,8 @@ public class ReflexionEngine implements AgentEngine.StreamableAgentEngine {
                     new com.springclaw.service.agent.kernel.LoopContext(ctx, loopKernel));
 
             if (outcome.cancelled()) {
-                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界", "");
+                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界",
+                        cancelledProgress(outcome));
             }
             ReflexionState s = (ReflexionState) outcome.finalState();
             if (outcome.terminalBySpec()) {
@@ -615,6 +616,24 @@ public class ReflexionEngine implements AgentEngine.StreamableAgentEngine {
                     requestId, ex.getMessage());
             return new ReflectionResult(false, "反思失败: " + ex.getMessage(), "");
         }
+    }
+
+    /** 步边界取消时的进度摘要;一次尝试都没完成时返回空串,由统一映射给出占位语。 */
+    private String cancelledProgress(
+            com.springclaw.service.agent.kernel.AgentLoopKernel.LoopOutcome<String> outcome) {
+        if (outcome.steps().isEmpty()) {
+            return "";
+        }
+        ReflexionState s = (ReflexionState) outcome.finalState();
+        StringBuilder summary = new StringBuilder("已尝试 ")
+                .append(outcome.steps().size()).append(" 次,均未通过反思。");
+        if (StringUtils.hasText(s.lastAnswer)) {
+            summary.append("\n最近一次回答: ").append(TextUtils.truncate(s.lastAnswer, 800));
+        }
+        if (StringUtils.hasText(s.memory)) {
+            summary.append("\n累积反思:\n").append(TextUtils.truncate(s.memory, 800));
+        }
+        return summary.toString();
     }
 
     /**

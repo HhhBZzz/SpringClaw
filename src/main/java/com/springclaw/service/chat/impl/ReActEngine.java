@@ -195,10 +195,8 @@ public class ReActEngine implements AgentEngine.StreamableAgentEngine {
             chatResultPersister.persist(context, finalAnswer, result, ChatPersistenceIntent.TERMINAL_RESULT);
             reportResult(context, result, finalAnswer);
 
-            sseEventBridge.sendTrace(emitter, context, "ReAct 循环", "react", "success",
-                    "ReAct 循环执行完成(" + result.plan() + ")。", 0L);
-            sseEventBridge.sendTrace(emitter, context, "完成", "final", "success",
-                    "已生成最终回答。", 0L);
+            RunCancelledSupport.sendCompletionTraces(sseEventBridge, emitter, context, result,
+                    "ReAct 循环", "react", "ReAct 循环执行完成(" + result.plan() + ")。");
             releaseLockOnce(context, lockToken, lockReleased);
             sseEventBridge.completeEmitter(emitter);
         } catch (Exception ex) {
@@ -284,6 +282,9 @@ public class ReActEngine implements AgentEngine.StreamableAgentEngine {
                             activeClient, tracker, steps),
                     new LoopContext(ctx, loopKernel));
 
+            if (outcome.cancelled()) {
+                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界", buildActionTrace(steps));
+            }
             if (outcome.degraded() && "EMPTY_MODEL_OUTPUT".equals(outcome.endReason())) {
                 // 空产出守护:与旧实现的 break 后兜底一致,返回当前最佳
                 log.warn("ReAct 模型输出为空,终止循环: requestId={}", requestId);

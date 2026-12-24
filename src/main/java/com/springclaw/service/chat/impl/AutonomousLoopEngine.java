@@ -159,10 +159,8 @@ public class AutonomousLoopEngine implements AgentEngine.StreamableAgentEngine {
             chatResultPersister.persist(context, finalAnswer, result, ChatPersistenceIntent.TERMINAL_RESULT);
             reportResult(context, result, finalAnswer);
 
-            sseEventBridge.sendTrace(emitter, context, "自主循环", "agent", "success",
-                    "自主循环执行 " + result.action() + "。", 0L);
-            sseEventBridge.sendTrace(emitter, context, "完成", "final", "success",
-                    "已生成最终回答。", 0L);
+            RunCancelledSupport.sendCompletionTraces(sseEventBridge, emitter, context, result,
+                    "自主循环", "agent", "自主循环执行 " + result.action() + "。");
             releaseLockOnce(context, lockToken, lockReleased);
             sseEventBridge.completeEmitter(emitter);
         } catch (Exception ex) {
@@ -249,10 +247,18 @@ public class AutonomousLoopEngine implements AgentEngine.StreamableAgentEngine {
 
             // 循环骨架(步进/step 边界事件/空产出守护/max-steps 兜底)下沉 AgentLoopKernel,
             // 引擎只表达 Autonomous 差异:.tools() 原生工具往返 + TASK_COMPLETE/TASK_FAILED 标记判定。
-            loopKernel.runLoop(
+            com.springclaw.service.agent.kernel.AgentLoopKernel.LoopOutcome<String> cancelOutcome =
+                    loopKernel.runLoop(
                     new AutonomousSpec(ctx, emitter, requestId, riskLevel, tools, allowFailover,
                             activeClient, tracker, actionTrace, stepSummaries),
                     new LoopContext(ctx, loopKernel));
+
+            if (cancelOutcome.cancelled()) {
+                ToolExecutionContextHolder.clearTracker();
+                ToolExecutionContextHolder.clearLedgerRecorder();
+                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界",
+                        buildStepHistory(stepSummaries));
+            }
 
             // 清理 tracker
             ToolExecutionContextHolder.clearTracker();

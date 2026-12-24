@@ -43,6 +43,9 @@ public enum RunEventType {
     RUN_COMPLETED("run.completed"),
     RUN_DEGRADED("run.degraded"),
     RUN_FAILED("run.failed"),
+    RUN_CANCELLED("run.cancelled"),
+    STEERING_APPLIED("steering.applied"),
+    STEERING_DROPPED("steering.dropped"),
     DELIVERY_ATTEMPTED("delivery.attempted"),
     DELIVERY_FAILED("delivery.failed");
 

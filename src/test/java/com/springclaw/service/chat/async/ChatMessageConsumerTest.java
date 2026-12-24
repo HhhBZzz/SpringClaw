@@ -105,6 +105,33 @@ class ChatMessageConsumerTest {
     }
 
     @Test
+    void runCancelledWhileQueuedIsSkippedAndProjectedAsCancelled() {
+        ChatService chatService = mock(ChatService.class);
+        AsyncChatResultStore resultStore = mock(AsyncChatResultStore.class);
+        ChatMessageProducer producer = mock(ChatMessageProducer.class);
+        SimpMessagingTemplate messaging = mock(SimpMessagingTemplate.class);
+        RunStateRepository repository = mock(RunStateRepository.class);
+        AsyncChatRequestMessage message = message();
+        when(repository.requireByRunId(message.requestId())).thenReturn(cancelledRun(message));
+        AsyncChatResultPayload payload = new AsyncChatResultPayload(
+                message.requestId(), "CANCELLED", message.sessionKey(),
+                message.channel(), "", "", message.createdAt(),
+                456L, "用户取消", message.userId()
+        );
+        when(resultStore.markCompleted(message, "任务已取消(排队期间取消,未执行)。", ""))
+                .thenReturn(payload);
+        ChatMessageConsumer consumer = new ChatMessageConsumer(
+                chatService, resultStore, producer, messaging, repository);
+
+        consumer.consume(message);
+
+        // 排队期间已取消:不组装上下文、不调用模型
+        verify(chatService, never()).chat(any(AcceptedChatCommand.class));
+        verify(producer).sendResponse(payload);
+        verify(messaging).convertAndSend("/topic/chat/" + message.requestId(), payload);
+    }
+
+    @Test
     void conflictingMessageStopsDeliveryBeforeLegacyExecution() {
         ChatService chatService = mock(ChatService.class);
         RunStateRepository repository = mock(RunStateRepository.class);
@@ -186,6 +213,21 @@ class ChatMessageConsumerTest {
                         message.sessionKey(),
                         message.userId()
                 )
+        );
+    }
+
+    private static RunState cancelledRun(AsyncChatRequestMessage message) {
+        RunState created = createdRun(message);
+        Instant acceptedAt = created.acceptedAt();
+        return new RunState(
+                created.runId(), created.requestId(), 1, RunStatus.CANCELLED,
+                created.sessionKey(), created.channel(), created.userId(), created.sessionAccessClaim(),
+                created.roleCodeAtAcceptance(), created.originalMessage(), created.responseMode(),
+                acceptedAt, acceptedAt, acceptedAt.plusSeconds(1), acceptedAt.plusSeconds(1),
+                created.deadlineAt(), null, null, "", 1, "", List.of(),
+                null, null, Map.of(),
+                new RunState.Failure("CANCELLED", "用户取消", false),
+                null
         );
     }
 

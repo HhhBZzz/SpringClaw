@@ -325,6 +325,44 @@ public final class RunCoordinator {
         );
     }
 
+    /**
+     * 用户放弃取消(spec 2026-11-09-run-cancellation-and-steering §3.2):
+     * CANCELLED 终态,Failure("CANCELLED", reason) 携带原因。
+     * run 已终态时 require() 抛 IllegalStateException——调用方(控制端点)幂等处理。
+     */
+    public RunState cancelled(String runId, String reason, Instant at) {
+        return terminal(
+                runId, RunStatus.CANCELLED, null, null,
+                new RunState.Failure("CANCELLED",
+                        reason == null || reason.isBlank() ? "用户取消" : reason, false),
+                RunEventType.RUN_CANCELLED, at
+        );
+    }
+
+    /** 状态查询(缺席返回 null)——resultReturned 终态守卫与控制端点幂等用。 */
+    public RunStatus statusOf(String runId) {
+        try {
+            return store.requireByRunId(runId).status();
+        } catch (RuntimeException absentOrBroken) {
+            return null;
+        }
+    }
+
+    /** steering 入账留痕:消息原文随 observation 进 canonical 事件日志(spec §3.3)。 */
+    public RunEvent steeringApplied(String runId, List<String> messages, Instant at) {
+        List<String> copy = List.copyOf(messages);
+        return appendStructuredObservation(runId, RunEventType.STEERING_APPLIED, at, 0,
+                Map.of("messageCount", copy.size(), "messages", copy));
+    }
+
+    /** steering 未生效留痕(循环已退出/已取消),reason 说明丢弃原因。 */
+    public RunEvent steeringDropped(String runId, List<String> messages, String reason, Instant at) {
+        List<String> copy = List.copyOf(messages);
+        return appendStructuredObservation(runId, RunEventType.STEERING_DROPPED, at, 0,
+                Map.of("messageCount", copy.size(), "messages", copy,
+                        "reason", nullToEmpty(reason)));
+    }
+
     private RunState terminal(
             String runId,
             RunStatus status,

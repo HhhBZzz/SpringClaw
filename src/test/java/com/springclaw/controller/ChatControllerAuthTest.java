@@ -66,6 +66,8 @@ class ChatControllerAuthTest {
             context.registerBean(RunLifecycleBridge.class, () -> mock(RunLifecycleBridge.class));
             context.registerBean(com.springclaw.runtime.history.ConversationHistoryDeriver.class,
                     () -> mock(com.springclaw.runtime.history.ConversationHistoryDeriver.class));
+            context.registerBean(com.springclaw.runtime.control.RunControlService.class,
+                    () -> mock(com.springclaw.runtime.control.RunControlService.class));
             context.register(ChatController.class);
 
             context.refresh();
@@ -492,6 +494,7 @@ class ChatControllerAuthTest {
                 mock(AuthService.class),
                 mock(RunLifecycleBridge.class),
                 deriver,
+                mock(com.springclaw.runtime.control.RunControlService.class),
                 "canonical"
         );
         RequestUserContextHolder.set(new RequestUserContext("user_local", "USER", System.currentTimeMillis() + 60_000));
@@ -537,6 +540,7 @@ class ChatControllerAuthTest {
                 mock(AuthService.class),
                 mock(RunLifecycleBridge.class),
                 deriver,
+                mock(com.springclaw.runtime.control.RunControlService.class),
                 "canonical"
         );
         RequestUserContextHolder.set(new RequestUserContext("user_local", "USER", System.currentTimeMillis() + 60_000));
@@ -576,6 +580,7 @@ class ChatControllerAuthTest {
                 mock(AuthService.class),
                 mock(RunLifecycleBridge.class),
                 deriver,
+                mock(com.springclaw.runtime.control.RunControlService.class),
                 "canonical"
         );
         RequestUserContextHolder.set(new RequestUserContext("user_local", "USER", System.currentTimeMillis() + 60_000));
@@ -625,6 +630,7 @@ class ChatControllerAuthTest {
                 mock(AuthService.class),
                 mock(RunLifecycleBridge.class),
                 deriver,
+                mock(com.springclaw.runtime.control.RunControlService.class),
                 "canonical"
         );
         RequestUserContextHolder.set(new RequestUserContext("user_local", "USER", System.currentTimeMillis() + 60_000));
@@ -666,6 +672,7 @@ class ChatControllerAuthTest {
                 mock(AuthService.class),
                 mock(RunLifecycleBridge.class),
                 deriver,
+                mock(com.springclaw.runtime.control.RunControlService.class),
                 "canonical"
         );
         RequestUserContextHolder.set(new RequestUserContext("user_local", "USER", System.currentTimeMillis() + 60_000));
@@ -701,6 +708,7 @@ class ChatControllerAuthTest {
                 mock(AuthService.class),
                 mock(RunLifecycleBridge.class),
                 deriver,
+                mock(com.springclaw.runtime.control.RunControlService.class),
                 "canonical"
         );
         RequestUserContextHolder.set(new RequestUserContext("user_local", "USER", System.currentTimeMillis() + 60_000));

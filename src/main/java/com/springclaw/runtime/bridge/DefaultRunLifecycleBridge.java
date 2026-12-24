@@ -5,11 +5,13 @@ import com.springclaw.runtime.contract.ContextSnapshot;
 import com.springclaw.runtime.contract.ExecutionDecision;
 import com.springclaw.runtime.contract.RunResult;
 import com.springclaw.runtime.contract.RunState;
+import com.springclaw.runtime.contract.RunStatus;
 import com.springclaw.runtime.lifecycle.RunAcceptance;
 import com.springclaw.runtime.lifecycle.RunCoordinator;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 @Component
@@ -175,5 +177,25 @@ public class DefaultRunLifecycleBridge implements RunLifecycleBridge {
             Instant at
     ) {
         return coordinator.failed(runId, decision, failure, at);
+    }
+
+    @Override
+    public RunState cancelled(String runId, String reason, Instant at) {
+        return coordinator.cancelled(runId, reason, at);
+    }
+
+    @Override
+    public void steeringApplied(String runId, List<String> messages, Instant at) {
+        coordinator.steeringApplied(runId, messages, at);
+    }
+
+    @Override
+    public void steeringDropped(String runId, List<String> messages, String reason, Instant at) {
+        coordinator.steeringDropped(runId, messages, reason, at);
+    }
+
+    @Override
+    public RunStatus currentStatus(String runId) {
+        return coordinator.statusOf(runId);
     }
 }

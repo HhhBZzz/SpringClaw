@@ -39,6 +39,7 @@ public class ChatResultPersister {
      * 翻转前置条件见 spec §3.6。
      */
     private final boolean messageEventChatWriteEnabled;
+    private final com.springclaw.runtime.control.RunControlHub runControlHub;
 
     public ChatResultPersister(AgentSessionService agentSessionService,
                                MessageEventService messageEventService,
@@ -76,7 +77,7 @@ public class ChatResultPersister {
                                RunLifecycleObserver lifecycleObserver) {
         this(agentSessionService, messageEventService, soulPromptService,
                 shortTermMemoryWriter, memoryExtractionTrigger, memoryUsageTraceEvaluator,
-                lifecycleObserver, true);
+                lifecycleObserver, null, true);
     }
 
     @Autowired
@@ -87,6 +88,7 @@ public class ChatResultPersister {
                                MemoryExtractionTrigger memoryExtractionTrigger,
                                MemoryUsageTraceEvaluator memoryUsageTraceEvaluator,
                                RunLifecycleObserver lifecycleObserver,
+                               com.springclaw.runtime.control.RunControlHub runControlHub,
                                @org.springframework.beans.factory.annotation.Value(
                                        "${springclaw.runtime.message-event-chat-write-enabled:true}")
                                boolean messageEventChatWriteEnabled) {
@@ -97,6 +99,7 @@ public class ChatResultPersister {
         this.memoryExtractionTrigger = memoryExtractionTrigger;
         this.memoryUsageTraceEvaluator = memoryUsageTraceEvaluator;
         this.lifecycleObserver = lifecycleObserver;
+        this.runControlHub = runControlHub;
         this.messageEventChatWriteEnabled = messageEventChatWriteEnabled;
     }
 
@@ -104,6 +107,11 @@ public class ChatResultPersister {
                         String assistantMessage,
                         ChatExecutionResult executionResult,
                         ChatPersistenceIntent intent) {
+        // run 离开执行态(终态或挂起):取消标记/转向队列/流钩子使命完成,清理防泄漏。
+        // 挂起后取消走 canonical 状态(作废授权单),不再依赖 Hub 条目。
+        if (runControlHub != null) {
+            runControlHub.clear(context.requestId());
+        }
         if (intent == ChatPersistenceIntent.CONFIRMATION_SUSPENSION) {
             persistSuspension(context, assistantMessage, executionResult);
             return;

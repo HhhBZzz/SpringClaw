@@ -9,11 +9,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RunStatusTest {
 
     @Test
-    void identifiesOnlyBusinessTerminalStates() {
+    void identifiesBusinessTerminalStatesPlusUserCancellation() {
         Set<RunStatus> terminal = Set.of(
                 RunStatus.COMPLETED,
                 RunStatus.DEGRADED,
-                RunStatus.FAILED
+                RunStatus.FAILED,
+                RunStatus.CANCELLED
         );
 
         for (RunStatus status : RunStatus.values()) {
@@ -33,19 +34,22 @@ class RunStatusTest {
                 .containsExactlyInAnyOrder(
                         RunStatus.WAITING_CONFIRMATION,
                         RunStatus.VERIFYING,
+                        RunStatus.CANCELLED,
                         RunStatus.FAILED
                 );
         assertThat(RunStatus.WAITING_CONFIRMATION.allowedTargets())
-                .containsExactlyInAnyOrder(RunStatus.RUNNING, RunStatus.FAILED);
+                .containsExactlyInAnyOrder(RunStatus.RUNNING, RunStatus.CANCELLED, RunStatus.FAILED);
         assertThat(RunStatus.VERIFYING.allowedTargets())
                 .containsExactlyInAnyOrder(
                         RunStatus.DECIDED,
                         RunStatus.COMPLETED,
                         RunStatus.DEGRADED,
+                        RunStatus.CANCELLED,
                         RunStatus.FAILED
                 );
         assertThat(RunStatus.COMPLETED.allowedTargets()).isEmpty();
         assertThat(RunStatus.DEGRADED.allowedTargets()).isEmpty();
         assertThat(RunStatus.FAILED.allowedTargets()).isEmpty();
+        assertThat(RunStatus.CANCELLED.allowedTargets()).isEmpty();
     }
 }

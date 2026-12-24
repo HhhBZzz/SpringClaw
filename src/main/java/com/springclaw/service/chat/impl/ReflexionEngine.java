@@ -207,10 +207,8 @@ public class ReflexionEngine implements AgentEngine.StreamableAgentEngine {
             chatResultPersister.persist(context, finalAnswer, result, ChatPersistenceIntent.TERMINAL_RESULT);
             reportResult(context, result, finalAnswer);
 
-            sseEventBridge.sendTrace(emitter, context, "Reflexion 循环", "reflexion", "success",
-                    "Reflexion 循环执行完成(" + result.plan() + ")。", 0L);
-            sseEventBridge.sendTrace(emitter, context, "完成", "final", "success",
-                    "已生成最终回答。", 0L);
+            RunCancelledSupport.sendCompletionTraces(sseEventBridge, emitter, context, result,
+                    "Reflexion 循环", "reflexion", "Reflexion 循环执行完成(" + result.plan() + ")。");
             releaseLockOnce(context, lockToken, lockReleased);
             sseEventBridge.completeEmitter(emitter);
         } catch (Exception ex) {
@@ -296,6 +294,9 @@ public class ReflexionEngine implements AgentEngine.StreamableAgentEngine {
                             activeClient, tracker),
                     new com.springclaw.service.agent.kernel.LoopContext(ctx, loopKernel));
 
+            if (outcome.cancelled()) {
+                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界", "");
+            }
             ReflexionState s = (ReflexionState) outcome.finalState();
             if (outcome.terminalBySpec()) {
                 return finalResult(ctx, s.lastAttempt, s.lastAnswer, s.memory,

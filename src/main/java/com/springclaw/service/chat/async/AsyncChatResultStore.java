@@ -60,6 +60,11 @@ public class AsyncChatResultStore {
     }
 
     public AsyncChatResultPayload markCompleted(AsyncChatRequestMessage message, String answer, String model) {
+        if (hasCanonicalStatus(message.requestId(), RunStatus.CANCELLED)) {
+            AsyncChatResultPayload cancelled = cancelled(message, answer == null ? "" : answer);
+            save(cancelled);
+            return cancelled;
+        }
         requireCanonical(message.requestId(), RunStatus.COMPLETED, RunStatus.DEGRADED);
         AsyncChatResultPayload payload = new AsyncChatResultPayload(
                 message.requestId(),
@@ -78,6 +83,11 @@ public class AsyncChatResultStore {
     }
 
     public AsyncChatResultPayload markFailed(AsyncChatRequestMessage message, String errorMessage) {
+        if (hasCanonicalStatus(message.requestId(), RunStatus.CANCELLED)) {
+            AsyncChatResultPayload cancelled = cancelled(message, "");
+            save(cancelled);
+            return cancelled;
+        }
         if (!hasCanonicalStatus(message.requestId(), RunStatus.FAILED)) {
             // Canonical run is not FAILED (e.g. already DEGRADED/COMPLETED, or a
             // notification failure after success). Do not overwrite the projected
@@ -107,6 +117,30 @@ public class AsyncChatResultStore {
             return cached;
         }
         return localStore.getIfPresent(normalizedRequestId);
+    }
+
+    /** 用户取消(spec 2026-11-09-run-cancellation §3.4):终态载荷,answer 带取消前已完成的部分。 */
+    private AsyncChatResultPayload cancelled(AsyncChatRequestMessage message, String answer) {
+        String reason = "任务已取消";
+        if (runStateRepository != null) {
+            reason = runStateRepository.findByRunId(message.requestId())
+                    .map(RunState::failure)
+                    .map(RunState.Failure::message)
+                    .filter(StringUtils::hasText)
+                    .orElse(reason);
+        }
+        return new AsyncChatResultPayload(
+                message.requestId(),
+                "CANCELLED",
+                message.sessionKey(),
+                message.channel(),
+                answer,
+                "",
+                message.createdAt(),
+                System.currentTimeMillis(),
+                reason,
+                message.userId()
+        );
     }
 
     /**

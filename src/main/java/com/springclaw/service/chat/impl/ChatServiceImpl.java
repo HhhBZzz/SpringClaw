@@ -247,7 +247,9 @@ public class ChatServiceImpl implements ChatService {
             }
             releaseSessionLockOnce(request.sessionKey(), lockToken, lockReleased);
             // SSE 生命周期的兜底回收:超时/客户端断开等不经过 persist 的收尾路径不留控制信号条目
-            runControlHubClear(acceptedRunId);
+            if (runControlHub != null) {
+                runControlHub.reclaimIfNotCancelled(acceptedRunId);
+            }
         });
         emitter.onTimeout(() -> {
             Disposable disposable = disposableRef.get();

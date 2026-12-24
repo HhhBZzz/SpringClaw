@@ -35,11 +35,18 @@ public class RunControlHub {
         if (runId == null || runId.isBlank()) {
             return false;
         }
-        ControlState state = states.computeIfAbsent(runId, key -> new ControlState());
-        if (!state.cancelled.compareAndSet(false, true)) {
+        boolean[] first = {false};
+        ControlState state = states.compute(runId, (key, existing) -> {
+            ControlState target = existing == null ? new ControlState() : existing;
+            first[0] = target.cancelled.compareAndSet(false, true);
+            if (first[0]) {
+                target.cancelReason = reason == null ? "" : reason;
+            }
+            return target;
+        });
+        if (!first[0]) {
             return false;
         }
-        state.cancelReason = reason == null ? "" : reason;
         disconnectStream(state);
         return true;
     }
@@ -143,6 +150,17 @@ public class RunControlHub {
     public void clear(String runId) {
         if (runId != null) {
             states.remove(runId);
+        }
+    }
+
+    /**
+     * SSE 结束(超时/客户端断开)时的兜底回收:只回收没有已受理取消的条目。引擎此时可能仍在执行,
+     * 取消要留到它在检查点观察到为止,再由执行收尾路径 {@link #clear}。与 {@link #cancel} 在同一把
+     * 键锁内判定,受理成功的取消不会被恰好并发的回收丢掉。
+     */
+    public void reclaimIfNotCancelled(String runId) {
+        if (runId != null) {
+            states.computeIfPresent(runId, (key, state) -> state.cancelled.get() ? state : null);
         }
     }
 

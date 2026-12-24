@@ -35,9 +35,11 @@ import com.springclaw.tool.runtime.ToolOrchestrator;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
@@ -239,6 +241,37 @@ class ChatServiceImplRunCancellationTest {
         verify(f.chatGuardService).releaseSessionLock("s1", "lock");
         assertThat(f.state().status()).isEqualTo(RunStatus.CANCELLED);
         assertThat(f.hub.activeCount()).isZero();
+    }
+
+    @Test
+    void cancelAcceptedBeforeTheClientDisconnectsIsStillObservedAfterTheEngineReturns() throws Exception {
+        // 客户端在取消受理后、引擎走到检查点之前断开:容器执行 SSE 收尾回调时,同步引擎还在执行
+        Fixture f = new Fixture();
+        AtomicReference<Runnable> execution = new AtomicReference<>();
+        AtomicReference<Runnable> onSseClosed = new AtomicReference<>();
+        f.service.setChatStreamExecutor(execution::set);
+        f.selectReturning(() -> {
+            f.cancel("方向跑偏了");
+            onSseClosed.get().run();
+            return new ChatExecutionResult("observe", "PLAN", "步骤 1 已完成", null, true);
+        });
+
+        SseEmitter emitter = f.service.stream(REQUEST);
+        onSseClosed.set(completionCallback(emitter));
+        execution.get().run();
+
+        assertThat(f.traceSteps(emitter)).contains("已取消/skipped").doesNotContain("模型整理/started");
+        verify(f.metaGuardExecutor, never()).execute(any(), any(), any());
+        assertThat(f.persistedResult().plan()).isEqualTo("RUN_CANCELLED: 用户取消(回答整理前)。");
+        assertThat(f.state().status()).isEqualTo(RunStatus.CANCELLED);
+        verify(f.chatGuardService).releaseSessionLock("s1", "lock");
+    }
+
+    /** 容器在异步请求结束(收尾完成/超时/客户端断开)时执行的 SSE 回调;没有容器时手工触发。 */
+    private static Runnable completionCallback(SseEmitter emitter) throws ReflectiveOperationException {
+        Field callback = ResponseBodyEmitter.class.getDeclaredField("completionCallback");
+        callback.setAccessible(true);
+        return (Runnable) callback.get(emitter);
     }
 
     private static final class Fixture {

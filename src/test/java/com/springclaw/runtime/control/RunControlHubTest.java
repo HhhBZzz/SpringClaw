@@ -192,6 +192,55 @@ class RunControlHubTest {
         assertThat(hub.activeCount()).isZero();
     }
 
+    @Test
+    void streamCloseReclaimKeepsAnAcceptedCancelAndDropsEverythingElse() {
+        RunControlHub hub = new RunControlHub();
+        hub.cancel("r8", "跑偏了");
+        hub.openSteering("r8b");
+        hub.steer("r8b", "还没被消费");
+
+        hub.reclaimIfNotCancelled("r8");
+        hub.reclaimIfNotCancelled("r8b");
+        hub.reclaimIfNotCancelled("absent");
+
+        // 引擎可能还在执行:受理的取消要留到它在检查点观察到为止
+        assertThat(hub.isCancelled("r8")).isTrue();
+        assertThat(hub.cancelReason("r8")).isEqualTo("跑偏了");
+        assertThat(hub.acceptsSteering("r8b")).isFalse();
+        assertThat(hub.drainSteering("r8b")).isEmpty();
+        assertThat(hub.activeCount()).isEqualTo(1);
+    }
+
+    @Test
+    void cancelRacingWithStreamCloseReclaimIsNeverLost() throws Exception {
+        RunControlHub hub = new RunControlHub();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 0; round < 500; round++) {
+                String runId = "close-race-" + round;
+                hub.openSteering(runId);
+                CountDownLatch go = new CountDownLatch(1);
+                Future<Boolean> accepted = pool.submit(() -> {
+                    go.await();
+                    return hub.cancel(runId, "m");
+                });
+                Future<?> reclaimed = pool.submit(() -> {
+                    go.await();
+                    hub.reclaimIfNotCancelled(runId);
+                    return null;
+                });
+                go.countDown();
+
+                // 受理成功的取消不会被恰好并发的回收丢掉
+                assertThat(accepted.get(5, TimeUnit.SECONDS)).isTrue();
+                reclaimed.get(5, TimeUnit.SECONDS);
+                assertThat(hub.isCancelled(runId)).isTrue();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     private static Disposable disposable(AtomicBoolean disposed) {
         return new Disposable() {
             @Override

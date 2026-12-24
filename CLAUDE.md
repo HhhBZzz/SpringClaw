@@ -24,13 +24,19 @@ curl http://127.0.0.1:18080/actuator/health
 
 ## Testing
 
-Tests are pure JUnit 5 + Mockito unit tests (no Spring context loading). 34 test files under `src/test/java/com/springclaw/`.
+Tests are JUnit 5 + Mockito, under `src/test/java/com/springclaw/`.
+
+- `*Test` — unit tests, run by Surefire in `mvn test`. Most use plain mocks; a few boot the full Spring Boot context.
+- `*IT` — integration tests, run by Failsafe in `mvn verify` (`mvn test` skips them). They boot the full Spring Boot context against real MySQL and Redis. `MemoryProviderEvaluationHarnessManualIT` is skipped unless `SPRINGCLAW_MEMORY_PROVIDER_EVALUATION_IT=true`.
+
+A test that boots the context must not use whatever listens on the default ports: `application.yml` falls back to `127.0.0.1:3306/6379/5672`, which on a developer machine are real services. `ExternalServiceGuard` (test code) refuses to start a context that resolves to those defaults and names the endpoints it saw. Run such tests through `scripts/it.sh`: it starts disposable MySQL / Redis / RabbitMQ containers on random `127.0.0.1` ports with random passwords, exports the connection variables, runs the command, and removes the containers when the command finishes, fails or is interrupted (Ctrl-C, TERM, a closed terminal) — only `kill -9` leaves them behind. It needs Docker and openssl. CI (`.github/workflows/backend-tests.yml`) runs the same script on every PR and on pushes to `main`.
 
 ```bash
-mvn test                                                    # All tests
-mvn test -Dtest=ChatServiceImplModeTest                     # Single class
-mvn test -Dtest=ChatServiceImplModeTest#shouldDefaultTo...  # Single method
-mvn test -Dtest="com.springclaw.service.chat.**"              # Package pattern
+scripts/it.sh                                                 # mvn verify: unit tests + integration tests
+scripts/it.sh mvn -o verify -Dit.test=MySqlMemoryStoresIT       # one IT class (unit tests still run first)
+scripts/it.sh mvn -o verify -DskipITs                          # unit tests only
+mvn -o test -Dtest=ChatServiceImplModeTest                     # one unit class; use scripts/it.sh if it boots Spring
+mvn -o test -Dtest="com.springclaw.service.chat.**"             # package pattern
 ```
 
 No linter (Checkstyle/SpotBugs/PMD) is configured.

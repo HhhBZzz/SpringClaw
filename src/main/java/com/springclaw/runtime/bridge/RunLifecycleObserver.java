@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class RunLifecycleObserver {
 
+    private static final int TERMINAL_LOCK_STRIPES = 64;
     private final RunLifecycleBridge bridge;
     private final RollbackRunContextAdapter contextAdapter;
     private final RunExecutionDecisionProjector decisionAdapter;
@@ -27,6 +28,23 @@ public class RunLifecycleObserver {
     private final List<CompletionVerifier> verifiers;
     private final boolean contextSnapshotFactoryEnabled;
     private final Map<String, Instant> turnStartedAt = new ConcurrentHashMap<>();
+    /**
+     * 终态互斥,按 runId 分条:取消(控制端点线程)与完成/失败(引擎线程)的「读状态 → 收口 turn →
+     * 提交终态」各自整段串行——先进入者决定终态与唯一的 turn 收口,后到者看到终态即让路。
+     */
+    private final Object[] terminalLocks = newLocks(TERMINAL_LOCK_STRIPES);
+
+    private static Object[] newLocks(int count) {
+        Object[] locks = new Object[count];
+        for (int i = 0; i < count; i++) {
+            locks[i] = new Object();
+        }
+        return locks;
+    }
+
+    private Object terminalLock(String runId) {
+        return terminalLocks[Math.floorMod((runId == null ? "" : runId).hashCode(), terminalLocks.length)];
+    }
 
     @Autowired
     public RunLifecycleObserver(
@@ -129,14 +147,16 @@ public class RunLifecycleObserver {
      * 迁移生效即收口 turn(outcome=CANCELLED):流被 dispose 断开的取消不会再有 resultReturned/failed。
      */
     public boolean cancelled(String runId, String reason, Instant at) {
-        try {
-            bridge.cancelled(runId, reason, at);
-            turnCompleted(runId, "CANCELLED", at);
-            return true;
-        } catch (RuntimeException ex) {
-            log.debug("run.cancelled 迁移未生效(可能已终态), runId={}, reason={}",
-                    runId, ex.getMessage());
-            return false;
+        synchronized (terminalLock(runId)) {
+            try {
+                bridge.cancelled(runId, reason, at);
+                turnCompleted(runId, "CANCELLED", at);
+                return true;
+            } catch (RuntimeException ex) {
+                log.debug("run.cancelled 迁移未生效(可能已终态), runId={}, reason={}",
+                        runId, ex.getMessage());
+                return false;
+            }
         }
     }
 
@@ -316,28 +336,30 @@ public class RunLifecycleObserver {
             String answer,
             Instant at
     ) {
-        // 终态守卫(spec 2026-11-09-run-cancellation §3.2):run 已终态(如用户先一步取消,
-        // 或降级路径已迁移)时跳过 completed/degraded 投影——状态机不可变不变量优先于
-        // 本地 verdict。已取消的 turn 在取消迁移时已收口(不重复发射 turn.completed)。
-        RunStatus current = currentStatus(context.requestId());
-        CompletionVerdict verdict = resolveVerdict(context, executionResult, answer);
-        if (current != RunStatus.CANCELLED) {
-            turnCompleted(context.requestId(), verdict.outcome().name(), at);
-        }
-        if (current != null && current.isTerminal()) {
-            log.info("run 已终态({}),跳过终态投影: requestId={}", current, context.requestId());
-            return;
-        }
-        try {
-            projectTerminal(context, executionResult, answer, verdict, at);
-        } catch (RuntimeException raced) {
-            // 取消/拒绝与本次完成并发:对端先一步迁入终态 → 投影落空属正常,不算执行失败
-            RunStatus latest = currentStatus(context.requestId());
-            if (latest == null || !latest.isTerminal()) {
-                throw raced;
+        synchronized (terminalLock(context == null ? null : context.requestId())) {
+            // 终态守卫(spec 2026-11-09-run-cancellation §3.2):run 已终态(如用户先一步取消,
+            // 或降级路径已迁移)时跳过 completed/degraded 投影——状态机不可变不变量优先于
+            // 本地 verdict。已取消的 turn 在取消迁移时已收口(不重复发射 turn.completed)。
+            RunStatus current = currentStatus(context.requestId());
+            CompletionVerdict verdict = resolveVerdict(context, executionResult, answer);
+            if (current != RunStatus.CANCELLED) {
+                turnCompleted(context.requestId(), verdict.outcome().name(), at);
             }
-            log.info("run 在终态投影期间被迁入终态({}),跳过: requestId={}",
-                    latest, context.requestId());
+            if (current != null && current.isTerminal()) {
+                log.info("run 已终态({}),跳过终态投影: requestId={}", current, context.requestId());
+                return;
+            }
+            try {
+                projectTerminal(context, executionResult, answer, verdict, at);
+            } catch (RuntimeException raced) {
+                // 其它终态路径(如拒绝)与本次完成并发:对端先一步迁入终态 → 投影落空属正常,不算执行失败
+                RunStatus latest = currentStatus(context.requestId());
+                if (latest == null || !latest.isTerminal()) {
+                    throw raced;
+                }
+                log.info("run 在终态投影期间被迁入终态({}),跳过: requestId={}",
+                        latest, context.requestId());
+            }
         }
     }
 
@@ -402,21 +424,23 @@ public class RunLifecycleObserver {
             Throwable error,
             Instant at
     ) {
-        RunStatus current = currentStatus(runId);
-        if (current != RunStatus.CANCELLED) {
-            turnCompleted(runId, "FAILED", at);
+        synchronized (terminalLock(runId)) {
+            RunStatus current = currentStatus(runId);
+            if (current != RunStatus.CANCELLED) {
+                turnCompleted(runId, "FAILED", at);
+            }
+            if (current != null && current.isTerminal()) {
+                log.info("run 已终态({}),跳过失败投影: requestId={}, code={}", current, runId, failureCode);
+                return;
+            }
+            String message = error == null || error.getMessage() == null
+                    ? ""
+                    : error.getMessage();
+            bridge.failed(
+                    runId,
+                    new RunState.Failure(failureCode, message, false),
+                    at
+            );
         }
-        if (current != null && current.isTerminal()) {
-            log.info("run 已终态({}),跳过失败投影: requestId={}, code={}", current, runId, failureCode);
-            return;
-        }
-        String message = error == null || error.getMessage() == null
-                ? ""
-                : error.getMessage();
-        bridge.failed(
-                runId,
-                new RunState.Failure(failureCode, message, false),
-                at
-        );
     }
 }

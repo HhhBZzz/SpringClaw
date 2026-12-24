@@ -130,6 +130,8 @@ applyPrompt(spec, ctx, briefing, ledgerOrNull) -> spec
 - 动作: 保留尾部 `compaction-keep-recent-messages(6)` 条,更早段落(种子+记忆块之外
   的 run 内追加优先)交给模型摘要(source=context-compaction,无工具),替换为单条
   user 摘要消息(标注压缩范围与丢弃规模)。
+- 切点不拆散工具消息对:切点落在工具结果上时后退到它的工具调用消息,两者一起进摘要
+  (带工具的步是 2 或 3 条:工具调用 → 工具结果 → 可选文本,按条数硬切会切在中间)。
 - 事件: RunEventType 新增 `CONTEXT_COMPACTED("context.compacted")`
   (appendStructuredObservation,不改状态机——turn/step 同模式);payload:
   before/after 估算、丢弃条数、方式(MODEL_SUMMARY|HARD_TRUNCATE)。
@@ -204,12 +206,13 @@ springclaw.context.compaction-keep-recent-messages: 6
 2. **消息序契约微调**:ReAct 的 Observation 与 Reflexion 反思教训/PlanExecute 计划步/MultiAgent 子任务以 **user 消息**入账(文本协议范式的环境消息等价物),伪造 tool_use/tool_result 消息对仅用于原生工具引擎(Autonomous/OPAR-act)——文本协议下模型从未发出 tool_use,伪造反而失真。
 3. **压缩区间**:v1 压缩 [0, size-keepRecent)(含种子+记忆块),摘要指令强制保留任务目标;未做"种子豁免"(种子本身即历史,豁免会让压缩失效)。
 4. **ContextSnapshot 持久化格式未动**:账本是瞬态派生(每次 build 从 canonical 日志重派生),spec §3.2 的"挂 snapshot"改为"挂 ChatContext"——避免 RunState JSON 变更,回滚面更小。
+5. **压缩切点曾按条数硬切(2026-12-25 更正)**:v1 直接取 `size - keepRecent`,切点可落在工具结果消息上,把发起它的工具调用划进摘要段;保留段于是以孤儿工具结果开头,下一次原生模型请求违反工具消息协议(Autonomous、OPAR-act 受影响,且恰在上下文压力最大时触发)。现为切点落在工具结果上时后退到其工具调用消息;模型摘要与硬截断两条路径各有回归测试。由自动评审指出,对照代码核实后修复。
 
 ### 已知边界
 
 - 流式引擎(reactor 线程执行工具)读不到 ThreadLocal recorder→工具轮不入账(单发 run 无步间需求,降级为纯文本历史,不报错)。
 - 跨 run 工具轮不重建(种子仅 USER/ASSISTANT 原文)——TOOL_REQUESTED/SUCCEEDED 事件 payload 不含 args/结果,富化后可作 v2。
-- legacy 测试构造点注入 `new LedgerPromptSupport(false)`——既有 prompt 文本断言全部保留为 legacy 语义;native 路径由新增 5 个测试类(26 用例)覆盖。
-- 全量回归(隔离环境:docker MySQL/Redis/RabbitMQ):1211 tests,0 failures,0 errors;应用可启动(`Started SpringClawApplication`,health UP)。
+- legacy 测试构造点注入 `new LedgerPromptSupport(false)`——既有 prompt 文本断言全部保留为 legacy 语义;native 路径由新增 5 个测试类(28 用例)覆盖。
+- 全量回归(隔离环境:docker MySQL/Redis/RabbitMQ):1211 tests,0 failures,0 errors;应用可启动(`Started SpringClawApplication`,health UP)。压缩切点修复后复跑(2026-12-25):1213 tests,0 failures,0 errors。
 - **启动缺陷(已修)**:四引擎加兼容构造器后有两个 public 构造器且均未标 `@Autowired`,Spring 报 `No default constructor found`,上下文无法加载、应用无法启动。在无服务的本机环境下 `@SpringBootTest` 类在 Redis/MySQL 连接阶段即失败,掩盖了该缺陷——此前"基线同样失败,非本改革回归"的结论对这几个类不成立。修复:四引擎主构造器标注 `@Autowired`。
 - 教训:含 `@SpringBootTest` 的回归必须在数据服务可用的环境里跑到 0 error 才算验证了装配。

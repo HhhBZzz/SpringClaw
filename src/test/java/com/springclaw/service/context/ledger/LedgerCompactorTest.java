@@ -3,7 +3,9 @@ package com.springclaw.service.context.ledger;
 import com.springclaw.service.chat.impl.ChatContext;
 import com.springclaw.service.chat.impl.ModelCallExecutor;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
 import java.lang.reflect.Field;
@@ -96,6 +98,71 @@ class LedgerCompactorTest {
         String first = ledger.view().get(0).getText();
         assertThat(first).contains("[上下文压缩]").contains("截断");
         assertThat(ledger.view().get(4).getText()).contains("回答 4");
+    }
+
+    @Test
+    void modelSummaryKeepsAToolCallTogetherWithItsResponses() throws Exception {
+        ModelCallExecutor executor = mock(ModelCallExecutor.class);
+        when(executor.executeChat(any(), anyString(), any(), anyBoolean(), any()))
+                .thenReturn(new ModelCallExecutor.ModelCallResult<>(
+                        "任务目标:重构 X。已改 A.java。剩:验证。",
+                        null, List.of(), false));
+        LedgerCompactor compactor = new LedgerCompactor(executor, true, 10, 0.5, 4);
+
+        RunMessageLedger ledger = toolStepLedger();
+
+        assertThat(compactor.compactIfNeeded(contextWithLedger(ledger))).isTrue();
+
+        List<Message> kept = ledger.view();
+        assertThat(kept.get(0).getText()).contains("[上下文压缩]");
+        assertNoOrphanToolResponse(kept);
+        assertThat(kept).hasSize(6);
+    }
+
+    @Test
+    void hardTruncateKeepsAToolCallTogetherWithItsResponses() throws Exception {
+        ModelCallExecutor executor = mock(ModelCallExecutor.class);
+        when(executor.executeChat(any(), anyString(), any(), anyBoolean(), any()))
+                .thenThrow(new IllegalStateException("模型不可用"));
+        LedgerCompactor compactor = new LedgerCompactor(executor, true, 10, 0.5, 4);
+
+        RunMessageLedger ledger = toolStepLedger();
+
+        assertThat(compactor.compactIfNeeded(contextWithLedger(ledger))).isTrue();
+
+        List<Message> kept = ledger.view();
+        assertThat(kept.get(0).getText()).contains("[上下文压缩]");
+        assertNoOrphanToolResponse(kept);
+        assertThat(kept).hasSize(6);
+    }
+
+    /**
+     * 尾部三步的条数是 3 / 2 / 3:按「保留最近 4 条」切,切点正好落在第二步的工具结果上,
+     * 它的工具调用消息会被划进摘要段。
+     */
+    private static RunMessageLedger toolStepLedger() {
+        RunMessageLedger ledger = new RunMessageLedger("r", new com.springclaw.service.context.TokenMeter());
+        appendBulk(ledger, 8, "细节内容");
+        ledger.appendAssistantOutput(
+                List.of(new ToolRecord("read_file", "{}", "A.java 内容")), "第一步结论");
+        // 模型在工具结果之后没有再说话:这一步只有「工具调用 → 工具结果」两条
+        ledger.appendAssistantOutput(
+                List.of(new ToolRecord("list_dir", "{}", "src main")), null);
+        ledger.appendAssistantOutput(
+                List.of(new ToolRecord("grep", "{}", "3 处匹配")), "第三步结论");
+        return ledger;
+    }
+
+    /** 协议要求工具结果紧跟在发起它的工具调用消息之后;摘要消息插在中间同样不合法。 */
+    private static void assertNoOrphanToolResponse(List<Message> messages) {
+        for (int i = 0; i < messages.size(); i++) {
+            if (!(messages.get(i) instanceof ToolResponseMessage)) {
+                continue;
+            }
+            assertThat(i).isPositive();
+            assertThat(messages.get(i - 1)).isInstanceOf(AssistantMessage.class);
+            assertThat(((AssistantMessage) messages.get(i - 1)).hasToolCalls()).isTrue();
+        }
     }
 
     @Test

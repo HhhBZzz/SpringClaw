@@ -7,6 +7,7 @@ import com.springclaw.service.context.AgentContextMetricsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -88,9 +89,13 @@ public class LedgerCompactor {
         if (ledger.pressure(budgetTokens) <= triggerRatio) {
             return false;
         }
-        int to = size - keepRecentMessages;
+        List<Message> snapshot = ledger.view();
+        int to = pairSafeBoundary(snapshot, size - keepRecentMessages);
+        if (to <= 0) {
+            return false;
+        }
         int beforeTokens = ledger.estimateTokens();
-        List<Message> dropped = ledger.view().subList(0, to);
+        List<Message> dropped = snapshot.subList(0, to);
         String transcript = renderTranscript(dropped);
         try {
             String summary = summarize(ctx, transcript);
@@ -109,6 +114,17 @@ public class LedgerCompactor {
             emit(ctx, "HARD_TRUNCATE", beforeTokens, ledger.estimateTokens(), to);
             return true;
         }
+    }
+
+    /**
+     * 切点落在工具结果上时后退到它的工具调用消息:两者只能一起保留或一起进摘要,
+     * 否则保留段以孤儿工具结果开头,下一次原生模型请求违反工具消息协议。
+     */
+    private static int pairSafeBoundary(List<Message> messages, int to) {
+        while (to > 0 && messages.get(to) instanceof ToolResponseMessage) {
+            to--;
+        }
+        return to;
     }
 
     private String summarize(ChatContext ctx, String transcript) throws Exception {

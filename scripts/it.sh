@@ -3,6 +3,7 @@
 # 用法:scripts/it.sh [命令 参数...]   例如 scripts/it.sh mvn -o verify
 # 裸跑 mvn test / verify 时,测试上下文若指向默认端口(3306 / 6379 / 5672)会被 ExternalServiceGuard 拒绝启动。
 # RabbitMQ 目前没有用例必须依赖;起它是因为 @RabbitListener 连不上会一直在日志里刷连接失败的 ERROR。
+# 被 kill -9 时来不及清理,残留容器用 docker ps -a --filter name=springclaw-it- 找到后删掉。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,6 +25,9 @@ die() {
   exit 1
 }
 
+command -v docker >/dev/null 2>&1 || die "docker is required"
+command -v openssl >/dev/null 2>&1 || die "openssl is required"
+
 cleanup() {
   local status=$?
   trap - EXIT
@@ -39,6 +43,7 @@ cleanup() {
 }
 
 trap cleanup EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -67,9 +72,6 @@ wait_until_ready() {
   done
   log "$container is ready"
 }
-
-command -v docker >/dev/null 2>&1 || die "docker is required"
-command -v openssl >/dev/null 2>&1 || die "openssl is required"
 
 export MYSQL_PASSWORD=$(openssl rand -hex 16)
 export RABBITMQ_PASSWORD=$(openssl rand -hex 16)
@@ -125,10 +127,23 @@ export SPRINGCLAW_PRIMARY_API_KEY=test-key
 export SPRINGCLAW_FEISHU_LONG_CONNECTION_ENABLED=false
 export SPRINGCLAW_FEISHU_OUTBOUND_ENABLED=false
 
+# Spring 把这些环境变量直接当属性用,优先级高于 application.yml 里的占位符,不能让它们把测试引到别处。
+unset SPRING_DATASOURCE_URL SPRING_DATA_REDIS_URL SPRING_DATA_REDIS_HOST SPRING_DATA_REDIS_PORT \
+  SPRING_RABBITMQ_HOST SPRING_RABBITMQ_PORT SPRING_RABBITMQ_ADDRESSES
+
 if [ $# -eq 0 ]; then
   set -- mvn verify
 fi
 
 log "mysql=127.0.0.1:$MYSQL_PORT redis=127.0.0.1:$REDIS_PORT rabbitmq=127.0.0.1:$RABBITMQ_PORT"
 log "running: $*"
-"$@"
+
+# 命令放后台再 wait:这样命令运行期间 trap 也能执行,只给本脚本发的 TERM / INT / HUP 会转成 TERM 发给命令。
+# 后台任务自己忽略 INT,所以不能原样转发。wait 被信号打断后会提前返回,所以要循环到命令真的退出。
+CHILD=
+trap 'kill -TERM "$CHILD" 2>/dev/null || true' HUP INT TERM
+"$@" <&0 &
+CHILD=$!
+STATUS=0
+while kill -0 "$CHILD" 2>/dev/null; do wait "$CHILD" || STATUS=$?; done
+exit "$STATUS"

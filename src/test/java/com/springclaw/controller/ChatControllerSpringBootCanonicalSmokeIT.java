@@ -232,6 +232,10 @@ class ChatControllerSpringBootCanonicalSmokeIT {
                         RunEventType.DECISION_MADE,
                         RunEventType.STRATEGY_STARTED,
                         RunEventType.TURN_STARTED,
+                        // 对话语义:turn 开始后记用户问题原文,终态持久化(先于 turn.completed)记最终答案
+                        // (spec 2026-08-17-canonical-conversation-history §3.1)
+                        RunEventType.USER_MESSAGE,
+                        RunEventType.ASSISTANT_ANSWER,
                         RunEventType.TURN_COMPLETED,
                         RunEventType.VERIFICATION_STARTED,
                         RunEventType.RUN_COMPLETED

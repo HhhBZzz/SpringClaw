@@ -3,7 +3,7 @@
 # 用法:scripts/it.sh [命令 参数...]   例如 scripts/it.sh mvn -o verify
 # 裸跑 mvn test / verify 时,测试上下文若指向默认端口(3306 / 6379 / 5672)会被 ExternalServiceGuard 拒绝启动。
 # RabbitMQ 目前没有用例必须依赖;起它是因为 @RabbitListener 连不上会一直在日志里刷连接失败的 ERROR。
-# 被 kill -9 时来不及清理,残留容器用 docker ps -a --filter name=springclaw-it- 找到后删掉。
+# 被 kill -9 时来不及清理,残留容器用 docker ps -a --filter name=springclaw-it- 找到后用 docker rm -f -v 删掉(不带 -v 会留下匿名卷)。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -31,8 +31,9 @@ command -v openssl >/dev/null 2>&1 || die "openssl is required"
 cleanup() {
   local status=$?
   trap - EXIT
+  # -v:MySQL 和 RabbitMQ 镜像都声明了 VOLUME,不带它每次会留下一个匿名卷。
   for container in "$RABBITMQ_CONTAINER" "$REDIS_CONTAINER" "$MYSQL_CONTAINER"; do
-    docker rm -f "$container" >/dev/null 2>&1 || true
+    docker rm -f -v "$container" >/dev/null 2>&1 || true
   done
   if [ "$status" -eq 0 ]; then
     log "finished, containers removed"

@@ -19,8 +19,8 @@ import java.util.Set;
  * <p>Invariants: {@code runId == requestId}; {@code revision} increases per
  * accepted transition; terminal states are immutable; {@code WAITING_CONFIRMATION}
  * requires a non-empty {@code pendingProposalId}; terminal state, completion
- * decision, and result values must agree; {@code FAILED} requires a typed
- * {@link Failure}.
+ * decision, and result values must agree; {@code FAILED} and {@code CANCELLED}
+ * require a typed {@link Failure} and {@code finishedAt}.
  */
 public record RunState(
         String runId,
@@ -177,14 +177,15 @@ public record RunState(
                     CompletionDecision.Outcome.DEGRADE,
                     result
             );
-            case FAILED -> {
+            case FAILED, CANCELLED -> {
                 if (failure == null) {
-                    throw new IllegalArgumentException("failure is required for FAILED");
+                    throw new IllegalArgumentException("failure is required for " + status);
                 }
                 if (finishedAt == null) {
-                    throw new IllegalArgumentException("finishedAt is required for FAILED");
+                    throw new IllegalArgumentException("finishedAt is required for " + status);
                 }
-                if (completionDecision != null
+                if (status == RunStatus.FAILED
+                        && completionDecision != null
                         && completionDecision.outcome() != CompletionDecision.Outcome.FAIL) {
                     throw new IllegalArgumentException(
                             "CompletionDecision FAIL is required when present for FAILED"

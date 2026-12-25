@@ -36,12 +36,16 @@ public enum RunEventType {
     TURN_COMPLETED("turn.completed"),
     ASSISTANT_ANSWER("assistant.answer"),
     VERIFICATION_STARTED("verification.started"),
+    CONTEXT_COMPACTED("context.compacted"),
     MEMORY_EXTRACTED("memory.extracted"),
     REFLECTED("reflect.completed"),
     ANSWER_COMPOSED("answer.composed"),
     RUN_COMPLETED("run.completed"),
     RUN_DEGRADED("run.degraded"),
     RUN_FAILED("run.failed"),
+    RUN_CANCELLED("run.cancelled"),
+    STEERING_APPLIED("steering.applied"),
+    STEERING_DROPPED("steering.dropped"),
     DELIVERY_ATTEMPTED("delivery.attempted"),
     DELIVERY_FAILED("delivery.failed");
 

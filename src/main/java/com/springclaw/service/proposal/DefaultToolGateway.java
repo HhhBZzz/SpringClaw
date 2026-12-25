@@ -1,6 +1,7 @@
 package com.springclaw.service.proposal;
 
 import com.springclaw.runtime.bridge.RunLifecycleObserver;
+import com.springclaw.runtime.contract.RunStatus;
 import com.springclaw.tool.runtime.ToolExecutionContext;
 import com.springclaw.tool.runtime.ToolExecutionContextHolder;
 import org.slf4j.Logger;
@@ -50,6 +51,14 @@ public class DefaultToolGateway implements ToolGateway {
         }
         if (proposal.status() != ToolInvocationProposalStatus.EXECUTING) {
             log.warn("ToolInvocationProposal {} 状态非 EXECUTING（{}），跳过", proposalId, proposal.status());
+            return;
+        }
+        // 确认与 run 取消并发时授权单可能先一步进入 EXECUTING:执行前以 canonical 状态兜底
+        if (hasRun(proposal)
+                && lifecycleObserver.currentStatus(proposal.runId()) == RunStatus.CANCELLED) {
+            proposalService.markFailed(proposalId, "run 已被用户取消,未执行");
+            log.info("run 已取消,已确认的工具不再执行: proposalId={}, runId={}",
+                    proposalId, proposal.runId());
             return;
         }
 

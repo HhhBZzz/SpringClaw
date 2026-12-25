@@ -73,11 +73,17 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
 
     private static final Logger log = LoggerFactory.getLogger(MultiAgentEngine.class);
 
+    /** native 账本路径的 run briefing(legacy 等价物在各 render*Prompt 内)。 */
+    static final String MULTI_AGENT_BRIEFING = """
+            本次任务将由协调者分解为子任务并逐个执行,最后聚合为最终答案。""";
+
     private final AiProviderService aiProviderService;
     private final ToolOrchestrator toolOrchestrator;
     private final ModelTransportGuardService modelTransportGuardService;
     private final ModelCallExecutor modelCallExecutor;
     private final ConversationAdvisorSupport conversationAdvisorSupport;
+    private final LedgerPromptSupport ledgerPromptSupport;
+    private final com.springclaw.runtime.control.RunControlHub runControlHub;
     private final LocalExecutionSupport localExecutionSupport;
     private final ChatResponsePolicyService chatResponsePolicyService;
     private final SseEventBridge sseEventBridge;
@@ -98,10 +104,14 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
     private final BeanOutputConverter<TaskDecomposition> decomposeOutputConverter =
             new BeanOutputConverter<>(TaskDecomposition.class);
 
+    // 存在兼容构造器时,Spring 需要显式标注注入用的构造器
+    @org.springframework.beans.factory.annotation.Autowired
     public MultiAgentEngine(AiProviderService aiProviderService,
                             ToolOrchestrator toolOrchestrator,
                             ModelTransportGuardService modelTransportGuardService,
                             ModelCallExecutor modelCallExecutor,
+                            com.springclaw.runtime.control.RunControlHub runControlHub,
+                            LedgerPromptSupport ledgerPromptSupport,
                             ConversationAdvisorSupport conversationAdvisorSupport,
                             LocalExecutionSupport localExecutionSupport,
                             ChatResponsePolicyService chatResponsePolicyService,
@@ -116,6 +126,8 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
         this.modelTransportGuardService = modelTransportGuardService;
         this.modelCallExecutor = modelCallExecutor;
         this.conversationAdvisorSupport = conversationAdvisorSupport;
+        this.ledgerPromptSupport = ledgerPromptSupport;
+        this.runControlHub = runControlHub;
         this.localExecutionSupport = localExecutionSupport;
         this.chatResponsePolicyService = chatResponsePolicyService;
         this.sseEventBridge = sseEventBridge;
@@ -124,6 +136,27 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
         this.lifecycleObserver = lifecycleObserver;
         this.explicitToolExecutioner = explicitToolExecutioner;
         this.maxAgents = Math.max(1, Math.min(maxAgents, 8));
+    }
+
+    /** 兼容旧构造(无 ledgerPromptSupport):legacy prompt 路径。 */
+    public MultiAgentEngine(AiProviderService aiProviderService,
+                            ToolOrchestrator toolOrchestrator,
+                            ModelTransportGuardService modelTransportGuardService,
+                            ModelCallExecutor modelCallExecutor,
+                            ConversationAdvisorSupport conversationAdvisorSupport,
+                            LocalExecutionSupport localExecutionSupport,
+                            ChatResponsePolicyService chatResponsePolicyService,
+                            SseEventBridge sseEventBridge,
+                            ChatResultPersister chatResultPersister,
+                            ChatGuardService chatGuardService,
+                            RunLifecycleObserver lifecycleObserver,
+                            ExplicitToolExecutioner explicitToolExecutioner,
+                            int maxAgents) {
+        this(aiProviderService, toolOrchestrator, modelTransportGuardService, modelCallExecutor,
+                null,
+                new LedgerPromptSupport(false), conversationAdvisorSupport, localExecutionSupport,
+                chatResponsePolicyService, sseEventBridge, chatResultPersister, chatGuardService,
+                lifecycleObserver, explicitToolExecutioner, maxAgents);
     }
 
     @Override
@@ -181,10 +214,8 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
             chatResultPersister.persist(context, finalAnswer, result, ChatPersistenceIntent.TERMINAL_RESULT);
             reportResult(context, result, finalAnswer);
 
-            sseEventBridge.sendTrace(emitter, context, "Multi-Agent 循环", "multi-agent", "success",
-                    "Multi-Agent 循环执行完成(" + result.plan() + ")。", 0L);
-            sseEventBridge.sendTrace(emitter, context, "完成", "final", "success",
-                    "已生成最终回答。", 0L);
+            RunCancelledSupport.sendCompletionTraces(sseEventBridge, emitter, context, result,
+                    "Multi-Agent 循环", "multi-agent", "Multi-Agent 循环执行完成(" + result.plan() + ")。");
             releaseLockOnce(context, lockToken, lockReleased);
             sseEventBridge.completeEmitter(emitter);
         } catch (Exception ex) {
@@ -273,6 +304,8 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
 
         try (ToolExecutionContextHolder.Scope scope = ToolExecutionContextHolder.open(toolContext)) {
             ToolExecutionContextHolder.setTracker(tracker); // 主线程也置共享 tracker(防御性,decompose/aggregate 不调工具)
+            // native 账本 briefing(幂等;legacy 路径 no-op)
+            ledgerPromptSupport.initRun(ctx, MULTI_AGENT_BRIEFING);
 
             // 1. 分解
             List<SubTask> decomposed = decompose(ctx, tools, activeClient);
@@ -289,6 +322,10 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
                 decomposed = decomposed.subList(0, maxAgents);
             }
             final List<SubTask> subTasks = decomposed;
+            if (runControlHub != null && runControlHub.isCancelled(reqId)) {
+                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界",
+                        "已分解 " + subTasks.size() + " 个子任务,未执行");
+            }
             if (emitter != null) {
                 try {
                     sseEventBridge.sendTrace(emitter, ctx, "Multi-Agent 分解", "multi-agent", "decompose",
@@ -304,6 +341,10 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
                     .toList();
             CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
             List<WorkerResult> results = futures.stream().map(CompletableFuture::join).toList();
+            if (runControlHub != null && runControlHub.isCancelled(reqId)) {
+                return RunCancelledSupport.cancelledResult(lifecycleObserver, ctx, "步边界",
+                        "已执行 " + results.size() + " 个子任务,未聚合");
+            }
 
             // Worker 三段式 trace(主线程 emitter 单线程写,无 SSE 并发竞争)
             if (emitter != null) {
@@ -393,6 +434,13 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
             boolean hasAction = explicitToolExecutioner.hasActionLine(thought);
             String observation = hasAction
                     ? explicitToolExecutioner.execute(thought, tools, requestId) : "";
+            if (ledgerPromptSupport.nativeAvailable(ctx)) {
+                ctx.messageLedger().appendUser("[子任务] " + (task == null ? "" : task.description()));
+                ctx.messageLedger().appendAssistant(thought);
+                if (StringUtils.hasText(observation)) {
+                    ctx.messageLedger().appendUser("Observation:\n" + observation);
+                }
+            }
             return new WorkerResult(task, thought, observation, false);
         } catch (Exception ex) {
             log.warn("Multi-Agent Worker 失败: requestId={}, task={}, reason={}",
@@ -428,9 +476,11 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
                     // 手动循环主路径:不挂 .tools()——LLM 文本输出 Thought + Action,Worker 下方
                     // ExplicitToolExecutioner 解析并手动执行工具(对齐 Reflexion/PlanExecute 的 LLM 调用模式)。
                     var resp = conversationAdvisorSupport.apply(
-                                    c.chatClient().prompt()
-                                            .system(systemPrompt)
-                                            .user(TypedContextPromptRenderer.question(ctx)),
+                                    ledgerPromptSupport.applyPrompt(
+                                            c.chatClient().prompt(),
+                                                    systemPrompt,
+                                                    ctx,
+                                                    TypedContextPromptRenderer.question(ctx)),
                                     sessionKey,
                                     ctx.userId())
                             .call()
@@ -600,9 +650,11 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
                     true,
                     c -> {
                         var response = conversationAdvisorSupport.apply(
-                                        c.chatClient().prompt()
-                                                .system(systemPrompt)
-                                                .user(TypedContextPromptRenderer.question(ctx)),
+                                        ledgerPromptSupport.applyPrompt(
+                                                c.chatClient().prompt(),
+                                                        systemPrompt,
+                                                        ctx,
+                                                        TypedContextPromptRenderer.question(ctx)),
                                         ctx.assembled() == null ? "" : ctx.assembled().sessionKey(),
                                         ctx.userId())
                                 .call()
@@ -646,9 +698,11 @@ public class MultiAgentEngine implements AgentEngine.StreamableAgentEngine {
                     true,
                     c -> {
                         var resp = conversationAdvisorSupport.apply(
-                                        c.chatClient().prompt()
-                                                .system(systemPrompt)
-                                                .user(TypedContextPromptRenderer.question(ctx)),
+                                        ledgerPromptSupport.applyPrompt(
+                                                c.chatClient().prompt(),
+                                                        systemPrompt,
+                                                        ctx,
+                                                        TypedContextPromptRenderer.question(ctx)),
                                         sessionKey,
                                         ctx.userId())
                                 .call()

@@ -78,6 +78,32 @@ class AsyncChatResultStoreProjectionTest {
     }
 
     @Test
+    void markCompletedProjectsCancelledRunWithPartialAnswerAndReason() {
+        InMemoryRunLifecycleStore store = new InMemoryRunLifecycleStore();
+        advanceToCancelled(store);
+
+        AsyncChatResultStore resultStore = newStore(store);
+        AsyncChatResultPayload payload = resultStore.markCompleted(message(), "任务已取消。部分结果", "model");
+
+        assertThat(payload.status()).isEqualTo("CANCELLED");
+        assertThat(payload.answer()).isEqualTo("任务已取消。部分结果");
+        assertThat(payload.errorMessage()).isEqualTo("方向错了");
+        assertThat(resultStore.find(RUN_ID).status()).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void markFailedProjectsCancelledRunInsteadOfLeavingItQueued() {
+        InMemoryRunLifecycleStore store = new InMemoryRunLifecycleStore();
+        advanceToCancelled(store);
+        AsyncChatResultStore resultStore = newStore(store);
+
+        AsyncChatResultPayload payload = resultStore.markFailed(message(), "处理失败，请联系管理员");
+
+        assertThat(payload.status()).isEqualTo("CANCELLED");
+        assertThat(payload.errorMessage()).isEqualTo("方向错了");
+    }
+
+    @Test
     void markFailedDoesNotOverwriteWhenCanonicalRunIsNotFailed() {
         InMemoryRunLifecycleStore store = new InMemoryRunLifecycleStore();
         advanceToDegraded(store);
@@ -129,6 +155,22 @@ class AsyncChatResultStoreProjectionTest {
         observer.executionStarted(context, "simplified", T0.plusSeconds(2));
         observer.resultReturned(context, result, "legacy answer", T0.plusSeconds(3));
         return observer;
+    }
+
+    private static void advanceToCancelled(InMemoryRunLifecycleStore store) {
+        RunCoordinator coordinator = new RunCoordinator(store);
+        acceptRun(coordinator);
+        RunLifecycleObserver observer = new RunLifecycleObserver(
+                new DefaultRunLifecycleBridge(coordinator),
+                new RollbackRunContextAdapter(),
+                new RunExecutionDecisionProjector(),
+                new RunResultProjector(),
+                false
+        );
+        ChatContext context = context();
+        observer.contextAndDecisionObserved(context, T0.plusSeconds(1));
+        observer.executionStarted(context, "react", T0.plusSeconds(2));
+        coordinator.cancelled(RUN_ID, "方向错了", T0.plusSeconds(3));
     }
 
     private static void acceptRun(RunCoordinator coordinator) {

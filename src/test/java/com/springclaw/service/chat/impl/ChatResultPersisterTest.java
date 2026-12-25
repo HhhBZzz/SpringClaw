@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -269,7 +270,7 @@ class ChatResultPersisterTest {
         ChatResultPersister persister = new ChatResultPersister(
                 agentSessionService, messageEventService, soulPromptService,
                 shortTermMemoryWriter, memoryExtractionTrigger,
-                new MemoryUsageTraceEvaluator(), observer, false);
+                new MemoryUsageTraceEvaluator(), observer, null, false);
         ChatContext context = context();
         ChatExecutionResult result = new ChatExecutionResult(
                 "observe", "PLAN", "ACT", "answer", true);
@@ -294,7 +295,7 @@ class ChatResultPersisterTest {
         ChatResultPersister persister = new ChatResultPersister(
                 agentSessionService, messageEventService, soulPromptService,
                 shortTermMemoryWriter, memoryExtractionTrigger,
-                new MemoryUsageTraceEvaluator(), observer, false);
+                new MemoryUsageTraceEvaluator(), observer, null, false);
         ChatContext context = context();
         ChatExecutionResult result = new ChatExecutionResult(
                 "observe", "ACTION_REQUIRED", "reason", "请确认", false);
@@ -307,6 +308,31 @@ class ChatResultPersisterTest {
         verify(shortTermMemoryWriter, never()).appendSuspension(any(), any(), anyString());
         verify(agentSessionService).persistUserMessage(
                 eq(context.session()), eq("你好"), anyString());
+    }
+
+    @Test
+    void persistClearsRunControlSignalsOnTerminalAndSuspension() {
+        when(soulPromptService.soulVersion()).thenReturn("v1");
+        com.springclaw.runtime.control.RunControlHub hub = new com.springclaw.runtime.control.RunControlHub();
+        ChatResultPersister persister = new ChatResultPersister(
+                agentSessionService, messageEventService, soulPromptService,
+                shortTermMemoryWriter, memoryExtractionTrigger,
+                new MemoryUsageTraceEvaluator(), null, hub, true);
+        ChatContext context = context();
+
+        hub.cancel("req-1", "x");
+        hub.openSteering("req-1");
+        hub.steer("req-1", "late");
+        persister.persist(context, "answer",
+                new ChatExecutionResult("observe", "PLAN", "ACT", "answer", true),
+                ChatPersistenceIntent.TERMINAL_RESULT);
+        assertThat(hub.activeCount()).isZero();
+
+        hub.cancel("req-1", "x");
+        persister.persist(context, "请确认",
+                new ChatExecutionResult("observe", "ACTION_REQUIRED", "reason", "请确认", false),
+                ChatPersistenceIntent.CONFIRMATION_SUSPENSION);
+        assertThat(hub.activeCount()).isZero();
     }
 
     private static ContextSnapshot snapshotWithSemanticMemory() {

@@ -2,6 +2,7 @@ package com.springclaw.service.chat.impl;
 
 import com.springclaw.runtime.bridge.RunLifecycleObserver;
 import com.springclaw.runtime.contract.AgentParadigm;
+import com.springclaw.runtime.control.RunControlHub;
 import com.springclaw.service.agent.AgentDecision;
 import com.springclaw.service.ai.AiProviderService;
 import com.springclaw.service.context.AssembledContext;
@@ -21,8 +22,10 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -229,6 +232,67 @@ class ReflexionEngineTest {
     }
 
     /**
+     * 步边界取消(两次 Actor→Reflector 尝试已完成、第三次尚未开始):结果如实带出已完成的尝试——
+     * 次数、最近一次回答、累积反思,而不是「尚无已执行步骤」(对齐 Autonomous / ReAct / PlanExecute)。
+     */
+    @Test
+    void cancellationAtAStepBoundaryReportsTheAttemptsAlreadyMade() throws Exception {
+        ModelCallExecutor executor = mock(ModelCallExecutor.class);
+        ToolOrchestrator toolOrchestrator = mock(ToolOrchestrator.class);
+        ModelTransportGuardService guard = mock(ModelTransportGuardService.class);
+        RunControlHub hub = new RunControlHub();
+        ReflexionEngine engine = newReflexionEngine(executor, toolOrchestrator, guard,
+                new ExplicitToolExecutioner(),
+                new com.springclaw.service.agent.kernel.AgentLoopKernel(executor, lifecycleObserver, null, hub), 3);
+
+        AiProviderService.ActiveChatClient client = reflexionClient();
+        when(guard.isModelCallEnabled(client)).thenReturn(true);
+        when(toolOrchestrator.selectAutonomousTools(any(), any(), any())).thenReturn(new Object[0]);
+
+        doReturn(textCallResult("最终答案: 第一次的尝试。", client),
+                        textCallResult("最终答案: 第二次的尝试。", client))
+                .when(executor).executeChat(any(), eq("reflexion-attempt"), any(), anyBoolean(), any());
+        // 两次反思都判定未通过;第 2 次反思返回时用户取消
+        ReflexionEngine.ReflectionResult r1 =
+                new ReflexionEngine.ReflectionResult(false, "不够完整", "继续改进");
+        ReflexionEngine.ReflectionResult r2 =
+                new ReflexionEngine.ReflectionResult(false, "仍不够完整", "换个思路");
+        doReturn(reflectionCallResult(r1, client))
+                .doAnswer(invocation -> {
+                    hub.cancel("req-1", "方向跑偏了");
+                    return reflectionCallResult(r2, client);
+                })
+                .when(executor).executeChat(any(), eq("reflexion-reflect"), any(), anyBoolean(), any());
+
+        ChatExecutionResult result = engine.execute(
+                reflexionCtx(client), (reason, ctx) -> "fallback");
+
+        verify(executor, times(2)).executeChat(any(), eq("reflexion-attempt"), any(), anyBoolean(), any());
+        assertThat(RunCancelledSupport.isCancelled(result)).isTrue();
+        assertThat(result.action()).isEqualTo(
+                "已尝试 2 次,均未通过反思。\n最近一次回答: 最终答案: 第二次的尝试。"
+                        + "\n累积反思:\n尝试 1 反思: 继续改进\n尝试 2 反思: 换个思路");
+        assertThat(result.reflect())
+                .isEqualTo("任务已取消。以下是取消前已完成的部分：\n" + result.action());
+    }
+
+    /** 第一次尝试开始前就已取消:没有任何已完成的尝试,仍用统一的占位语。 */
+    @Test
+    void cancellationBeforeTheFirstAttemptReportsNoCompletedAttempt() throws Exception {
+        ModelCallExecutor executor = mock(ModelCallExecutor.class);
+        RunControlHub hub = new RunControlHub();
+        ReflexionEngine engine = newCancellableReflexionEngine(executor, hub, 3);
+        hub.cancel("req-1", "方向跑偏了");
+
+        ChatExecutionResult result = engine.execute(
+                reflexionCtx(reflexionClient()), (reason, ctx) -> "fallback");
+
+        verify(executor, never()).executeChat(any(), anyString(), any(), anyBoolean(), any());
+        assertThat(RunCancelledSupport.isCancelled(result)).isTrue();
+        assertThat(result.action()).isEqualTo("（尚无已执行步骤）");
+    }
+
+    /**
      * 假完成守护:write 任务,反思 success=true 但 Actor 全程纯文本答案(无 Action / 无写工具)→
      * tracker 无写证据 → satisfiesCompletionCondition("write")=false → 拒绝收敛,继续循环 → 跑满
      * maxReflections=2 → 兜底。断言:reflect 含 "已达 max-reflections"(假答案未透传为终态)。
@@ -370,6 +434,29 @@ class ReflexionEngineTest {
                                                ModelTransportGuardService guard,
                                                ExplicitToolExecutioner toolExecutioner,
                                                int maxReflections) {
+        return newReflexionEngine(executor, toolOrchestrator, guard, toolExecutioner,
+                new com.springclaw.service.agent.kernel.AgentLoopKernel(executor, lifecycleObserver), maxReflections);
+    }
+
+    /** 取消用例用:内核带 RunControlHub,模型可用、不开工具。 */
+    private ReflexionEngine newCancellableReflexionEngine(ModelCallExecutor executor, RunControlHub hub,
+                                                          int maxReflections) {
+        ModelTransportGuardService guard = mock(ModelTransportGuardService.class);
+        when(guard.isModelCallEnabled(any())).thenReturn(true);
+        ToolOrchestrator toolOrchestrator = mock(ToolOrchestrator.class);
+        when(toolOrchestrator.selectAutonomousTools(any(), any(), any())).thenReturn(new Object[0]);
+        return newReflexionEngine(executor, toolOrchestrator, guard, new ExplicitToolExecutioner(),
+                new com.springclaw.service.agent.kernel.AgentLoopKernel(executor, lifecycleObserver, null, hub),
+                maxReflections);
+    }
+
+    /** 同上,但注入指定内核(取消用例需要带 RunControlHub 的内核)。 */
+    private ReflexionEngine newReflexionEngine(ModelCallExecutor executor,
+                                               ToolOrchestrator toolOrchestrator,
+                                               ModelTransportGuardService guard,
+                                               ExplicitToolExecutioner toolExecutioner,
+                                               com.springclaw.service.agent.kernel.AgentLoopKernel loopKernel,
+                                               int maxReflections) {
         return new ReflexionEngine(
                 mock(AiProviderService.class),
                 toolOrchestrator,
@@ -383,7 +470,7 @@ class ReflexionEngineTest {
                 mock(ChatGuardService.class),
                 lifecycleObserver,
                 toolExecutioner,
-                new com.springclaw.service.agent.kernel.AgentLoopKernel(executor, lifecycleObserver),
+                loopKernel,
                 maxReflections
         );
     }

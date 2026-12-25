@@ -5,6 +5,7 @@ import com.springclaw.runtime.bridge.RunExecutionDecisionProjector;
 import com.springclaw.runtime.bridge.RunLifecycleBridge;
 import com.springclaw.runtime.bridge.RunLifecycleObserver;
 import com.springclaw.runtime.bridge.RunResultProjector;
+import com.springclaw.runtime.contract.RunStatus;
 import com.springclaw.tool.runtime.ToolExecutionContext;
 import com.springclaw.tool.runtime.ToolExecutionContextHolder;
 import org.junit.jupiter.api.AfterEach;
@@ -17,7 +18,10 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -81,6 +85,20 @@ class DefaultToolGatewayTest {
         assertThat(approvalDuringInvoke.get()).isEqualTo(ApprovedProposalContext.from(proposal));
         assertThat(ToolExecutionContextHolder.get()).isNull();
         assertThat(ToolExecutionContextHolder.getApprovedProposal()).isNull();
+    }
+
+    @Test
+    void resumeSkipsToolWhenRunWasCancelledAfterConfirmation() {
+        // 确认与 run 取消并发:授权单已 EXECUTING,但 canonical run 已 CANCELLED → 不执行
+        ToolInvocationProposal proposal = proposal("tip-1");
+        when(proposalService.findByProposalId("tip-1")).thenReturn(Optional.of(proposal));
+        when(lifecycleBridge.currentStatus("run-1")).thenReturn(RunStatus.CANCELLED);
+
+        gateway.resume("tip-1");
+
+        verify(toolInvoker, never()).invoke(anyString(), anyString());
+        verify(proposalService).markFailed("tip-1", "run 已被用户取消,未执行");
+        verify(lifecycleBridge, never()).confirmationApproved(anyString(), any());
     }
 
     private static ToolInvocationSnapshot snapshot() {

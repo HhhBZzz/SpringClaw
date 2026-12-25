@@ -9,6 +9,7 @@ import com.springclaw.dto.chat.ChatHistoryResponse;
 import com.springclaw.dto.chat.ChatRequest;
 import com.springclaw.dto.chat.ChatResponse;
 import com.springclaw.runtime.bridge.RunLifecycleBridge;
+import com.springclaw.runtime.control.RunControlService;
 import com.springclaw.runtime.contract.SessionAccessClaim;
 import com.springclaw.runtime.history.ConversationHistoryDeriver;
 import com.springclaw.runtime.history.ConversationTurn;
@@ -81,6 +82,7 @@ public class ChatController {
     private final AuthService authService;
     private final RunLifecycleBridge runtimeBridge;
     private final ConversationHistoryDeriver conversationHistoryDeriver;
+    private final RunControlService runControlService;
     private final String conversationHistorySource;
 
     @Autowired
@@ -95,6 +97,7 @@ public class ChatController {
                           AuthService authService,
                           RunLifecycleBridge runtimeBridge,
                           ConversationHistoryDeriver conversationHistoryDeriver,
+                          RunControlService runControlService,
                           @Value("${springclaw.runtime.conversation-history-source:canonical}")
                           String conversationHistorySource) {
         this.chatService = chatService;
@@ -108,6 +111,7 @@ public class ChatController {
         this.authService = authService;
         this.runtimeBridge = runtimeBridge;
         this.conversationHistoryDeriver = conversationHistoryDeriver;
+        this.runControlService = runControlService;
         this.conversationHistorySource = conversationHistorySource;
     }
 
@@ -134,6 +138,7 @@ public class ChatController {
                 authService,
                 runtimeBridge,
                 null,
+                null,
                 "message-event"
         );
     }
@@ -157,6 +162,7 @@ public class ChatController {
                 runIdentityFactory,
                 authService,
                 runtimeBridge,
+                null,
                 null,
                 "message-event"
         );
@@ -313,6 +319,42 @@ public class ChatController {
                                                                     @RequestParam(defaultValue = "200") int limit) {
         RequestUserContext context = requireUserContext();
         return ApiResponse.success(agentRunTraceService.listTrace(requestId, context.username(), limit));
+    }
+
+    /**
+     * 取消 run(spec 2026-11-09-run-cancellation-and-steering §3.5)。合作式:
+     * RUNNING/WAITING_CONFIRMATION/VERIFYING 立即迁移 CANCELLED;未起跑的 run 在引擎分发前迁移;
+     * 已终态幂等返回。返回 {runId, status, cancelled}。
+     * 归属不符 40073;run 缺席 40074。
+     */
+    @PostMapping("/runs/{runId}/cancel")
+    public ApiResponse<Map<String, Object>> cancelRun(
+            @PathVariable String runId,
+            @RequestBody(required = false) RunCancelRequest body) {
+        RequestUserContext context = requireUserContext();
+        return ApiResponse.success(runControlService.cancel(runId,
+                body == null ? null : body.reason(),
+                context.username(), context.hasAnyRole("ADMIN")));
+    }
+
+    /**
+     * 转向 run(§3.3/§3.5):消息排队,在下一个步边界以 user 消息入账(原生账本路径)。
+     * 仅 RUNNING 且有循环消费的 run 可转向,否则 40075。返回 {runId, queued}。
+     */
+    @PostMapping("/runs/{runId}/steer")
+    public ApiResponse<Map<String, Object>> steerRun(
+            @PathVariable String runId,
+            @RequestBody(required = false) RunSteerRequest body) {
+        RequestUserContext context = requireUserContext();
+        return ApiResponse.success(runControlService.steer(runId,
+                body == null ? null : body.message(),
+                context.username(), context.hasAnyRole("ADMIN")));
+    }
+
+    public record RunCancelRequest(String reason) {
+    }
+
+    public record RunSteerRequest(String message) {
     }
 
     private ChatRequest normalizeRequest(ChatRequest request) {

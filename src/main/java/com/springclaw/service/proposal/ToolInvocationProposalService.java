@@ -144,4 +144,23 @@ public class ToolInvocationProposalService {
         publisher.publishEvent(new ToolProposalRejectedEvent(proposalId, proposal.runId(), reason));
         return repository.findByProposalId(proposalId).orElseThrow();
     }
+
+    /**
+     * run 被用户取消时作废待确认授权单：PENDING → CANCELLED。
+     * 不发 ToolProposalRejectedEvent——run 的终态由 run.cancelled 投影,而非"用户拒绝"。
+     *
+     * @return true 当且仅当本次调用真正把一个 PENDING proposal 迁移到 CANCELLED。
+     */
+    public boolean cancelPending(String proposalId, String reason) {
+        ToolInvocationProposal proposal = repository.findByProposalId(proposalId).orElse(null);
+        if (proposal == null || proposal.status() != ToolInvocationProposalStatus.PENDING) {
+            return false;
+        }
+        return repository.compareAndSetStatus(
+                proposalId,
+                ToolInvocationProposalStatus.PENDING,
+                ToolInvocationProposalStatus.CANCELLED,
+                proposal.version(),
+                reason);
+    }
 }

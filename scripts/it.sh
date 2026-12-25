@@ -115,8 +115,10 @@ wait_until_ready "$READY_TIMEOUT" "$MYSQL_CONTAINER" \
   sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 -uroot --silent'
 wait_until_ready 30 "$REDIS_CONTAINER" \
   docker exec "$REDIS_CONTAINER" redis-cli ping
+# 不要用 rabbitmq-diagnostics 探测:docker exec 默认以 root 运行,它自己又是一个 Erlang 节点,
+# 抢在服务端前面初始化 cookie 时会留下 root 属主的 .erlang.cookie,rabbitmq 用户读不了,服务端启动即崩。
 wait_until_ready "$READY_TIMEOUT" "$RABBITMQ_CONTAINER" \
-  docker exec "$RABBITMQ_CONTAINER" rabbitmq-diagnostics -q ping
+  docker exec "$RABBITMQ_CONTAINER" bash -c 'exec 3<>/dev/tcp/127.0.0.1/5672'
 
 # 显式给全,避免继承 shell 里的同名变量。
 export MYSQL_HOST=127.0.0.1 MYSQL_PORT="$MYSQL_PORT" MYSQL_DB=springclaw MYSQL_USER=root

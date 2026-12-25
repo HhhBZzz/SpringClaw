@@ -3,10 +3,12 @@ package com.springclaw.service.memory.store;
 import com.springclaw.runtime.contract.SessionAccessClaim;
 import com.springclaw.runtime.memory.contract.MemoryScope;
 import com.springclaw.runtime.memory.contract.ShortTermMemoryEntry;
+import com.springclaw.testsupport.ExternalServiceGuard;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
 import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
@@ -32,8 +34,9 @@ import static org.mockito.Mockito.when;
  *   - mergeRecovery 只补 eventId<=watermark 的行，不删除既有 key；
  *   - 高于 watermark 的并发 append 在 recovery 后保留。
  *
- * 依赖本机 Redis（127.0.0.1:6379）；每个测试用唯一 scope 并在结束后清理 key。
+ * 依赖 REDIS_HOST / REDIS_PORT 指向的 Redis(scripts/it.sh 会导出),没有 REDIS_PORT 时整个类跳过。每个测试用唯一 scope 并在结束后清理 key。
  */
+@EnabledIfEnvironmentVariable(named = "REDIS_PORT", matches = ".+")
 class RedisShortTermMemoryStoreTest {
 
     private static RedissonClient redisson;
@@ -42,8 +45,11 @@ class RedisShortTermMemoryStoreTest {
 
     @BeforeAll
     static void setUpRedis() {
+        // 自己建的客户端不经过 Spring 上下文,守卫看不到,所以连接前显式过一遍:本机 6379 上可能是别人正在用的服务。
+        String address = "redis://" + System.getenv().getOrDefault("REDIS_HOST", "127.0.0.1") + ":" + System.getenv("REDIS_PORT");
+        ExternalServiceGuard.refuseDefaultEndpoint(address, "Redis", 6379);
         org.redisson.config.Config config = new org.redisson.config.Config();
-        config.useSingleServer().setAddress("redis://127.0.0.1:6379");
+        config.useSingleServer().setAddress(address);
         redisson = Redisson.create(config);
     }
 

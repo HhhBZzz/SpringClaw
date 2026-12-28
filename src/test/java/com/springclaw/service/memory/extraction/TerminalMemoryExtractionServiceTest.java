@@ -36,7 +36,6 @@ class TerminalMemoryExtractionServiceTest {
     private InMemoryMemoryIndexOutboxStore outboxStore;
     private FakeExtractor extractor;
     private FakeJudge judge;
-    private FakeReflectionGenerator reflectionGenerator;
     private TerminalMemoryExtractionService service;
 
     @BeforeEach
@@ -54,7 +53,6 @@ class TerminalMemoryExtractionServiceTest {
                 false,
                 "grounded"
         ));
-        reflectionGenerator = new FakeReflectionGenerator(null);
         service = new TerminalMemoryExtractionService(
                 messageEventService,
                 new MemoryManagementService(
@@ -64,7 +62,6 @@ class TerminalMemoryExtractionServiceTest {
                 ),
                 extractor,
                 judge,
-                reflectionGenerator,
                 new MemoryExtractionPolicy(12, 0.75, 0.82, CLOCK)
         );
     }
@@ -78,10 +75,10 @@ class TerminalMemoryExtractionServiceTest {
                 List.of(candidate(0.82, 0.88, false))
         );
 
-        TerminalMemoryExtractionResult result = service.extractTerminalRun("run-1", "alice");
+        int written = service.extractTerminalRun("run-1", "alice");
 
         MemoryScope userScope = MemoryScope.user("api", "session-1", "alice");
-        assertThat(result.semanticWritten()).isEqualTo(1);
+        assertThat(written).isEqualTo(1);
         assertThat(recordStore.findActiveByScope(userScope, Set.of(MemoryType.SEMANTIC), 10))
                 .singleElement()
                 .satisfies(record -> {
@@ -109,9 +106,9 @@ class TerminalMemoryExtractionServiceTest {
                 List.of(candidate(0.7, 0.72, false))
         );
 
-        TerminalMemoryExtractionResult result = service.extractTerminalRun("run-1", "alice");
+        int written = service.extractTerminalRun("run-1", "alice");
 
-        assertThat(result.semanticWritten()).isEqualTo(1);
+        assertThat(written).isEqualTo(1);
         assertThat(recordStore.findByStatus(MemoryStatus.CANDIDATE, 10))
                 .singleElement()
                 .satisfies(record -> {
@@ -131,9 +128,9 @@ class TerminalMemoryExtractionServiceTest {
                 List.of(candidate(0.9, 0.9, true))
         );
 
-        TerminalMemoryExtractionResult result = service.extractTerminalRun("run-1", "alice");
+        int written = service.extractTerminalRun("run-1", "alice");
 
-        assertThat(result.semanticWritten()).isZero();
+        assertThat(written).isZero();
         assertThat(recordStore.findByStatus(MemoryStatus.CANDIDATE, 10)).isEmpty();
         assertThat(recordStore.findActiveByScope(MemoryScope.user("api", "session-1", "alice"), null, 10)).isEmpty();
     }
@@ -156,9 +153,9 @@ class TerminalMemoryExtractionServiceTest {
                 "candidate contains sensitive information"
         );
 
-        TerminalMemoryExtractionResult result = service.extractTerminalRun("run-1", "alice");
+        int written = service.extractTerminalRun("run-1", "alice");
 
-        assertThat(result.semanticWritten()).isZero();
+        assertThat(written).isZero();
         assertThat(recordStore.findByStatus(MemoryStatus.CANDIDATE, 10)).isEmpty();
         assertThat(recordStore.findActiveByScope(MemoryScope.user("api", "session-1", "alice"), null, 10)).isEmpty();
         assertThat(judge.judged).hasSize(1);
@@ -174,46 +171,31 @@ class TerminalMemoryExtractionServiceTest {
                 List.of(candidate(0.82, 0.88, false))
         );
 
-        TerminalMemoryExtractionResult first = service.extractTerminalRun("run-1", "alice");
-        TerminalMemoryExtractionResult second = service.extractTerminalRun("run-1", "alice");
+        int first = service.extractTerminalRun("run-1", "alice");
+        int second = service.extractTerminalRun("run-1", "alice");
 
-        assertThat(first.semanticWritten()).isEqualTo(1);
-        assertThat(second.semanticWritten()).isEqualTo(1);
+        assertThat(first).isEqualTo(1);
+        assertThat(second).isEqualTo(1);
         assertThat(recordStore.findActiveByScope(MemoryScope.user("api", "session-1", "alice"), null, 10))
                 .hasSize(1);
         assertThat(outboxStore.findAll()).hasSize(1);
     }
 
     @Test
-    void terminalReflectionWritesEpisodicCandidateWithGroundedEvidence() {
+    void turnWithoutRememberableContentWritesNoMemoryAtAll() {
         when(messageEventService.listRequestEvents("run-1", "alice", null, null, 12, true))
                 .thenReturn(events());
         extractor.result = new SemanticMemoryExtractionResult(
                 "springclaw.semantic-memory-extraction.v1",
                 List.of()
         );
-        reflectionGenerator.result = new TerminalReflectionResult(
-                "springclaw.terminal-reflection.v1",
-                "SUCCESS",
-                "When the user asks for PR review handoff, verify PR state before planning.",
-                "future GitHub PR handoff tasks",
-                "",
-                List.of("run:run-1", "event:chat:run-1:user"),
-                0.78
-        );
 
-        TerminalMemoryExtractionResult result = service.extractTerminalRun("run-1", "alice");
+        int written = service.extractTerminalRun("run-1", "alice");
 
-        assertThat(result.reflectionWritten()).isEqualTo(1);
-        assertThat(recordStore.findByStatus(MemoryStatus.CANDIDATE, 10))
-                .singleElement()
-                .satisfies(record -> {
-                    assertThat(record.memoryType()).isEqualTo(MemoryType.EPISODIC);
-                    assertThat(record.sourceKind()).isEqualTo("RUN_REFLECTION");
-                    assertThat(record.sourceIdentity()).isEqualTo("run-1");
-                    assertThat(record.extractionPolicyVersion()).isEqualTo("terminal-reflection-v1");
-                    assertThat(record.evidenceRefs()).contains("run:run-1", "event:chat:run-1:user");
-                });
+        assertThat(written).isZero();
+        assertThat(recordStore.findByStatus(MemoryStatus.CANDIDATE, 10)).isEmpty();
+        assertThat(recordStore.findActiveByScope(MemoryScope.user("api", "session-1", "alice"), null, 10))
+                .isEmpty();
     }
 
     private static SemanticMemoryCandidate candidate(double importance, double confidence, boolean hypothetical) {
@@ -285,19 +267,6 @@ class TerminalMemoryExtractionServiceTest {
                                                 TerminalMemoryExtractionContext context) {
             judged.add(candidate);
             return verdict;
-        }
-    }
-
-    private static final class FakeReflectionGenerator implements TerminalReflectionGenerator {
-        private TerminalReflectionResult result;
-
-        private FakeReflectionGenerator(TerminalReflectionResult result) {
-            this.result = result;
-        }
-
-        @Override
-        public TerminalReflectionResult reflect(TerminalMemoryExtractionContext context) {
-            return result;
         }
     }
 }

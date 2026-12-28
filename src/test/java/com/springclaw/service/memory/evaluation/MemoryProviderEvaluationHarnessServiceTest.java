@@ -6,8 +6,6 @@ import com.springclaw.service.memory.extraction.SemanticMemoryExtractor;
 import com.springclaw.service.memory.extraction.SemanticMemoryJudge;
 import com.springclaw.service.memory.extraction.SemanticMemoryJudgeVerdict;
 import com.springclaw.service.memory.extraction.TerminalMemoryExtractionContext;
-import com.springclaw.service.memory.extraction.TerminalReflectionGenerator;
-import com.springclaw.service.memory.extraction.TerminalReflectionResult;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -22,12 +20,10 @@ class MemoryProviderEvaluationHarnessServiceTest {
     void disabledHarnessSkipsProviderBackedChecksWithoutCallingProviders() {
         SemanticMemoryExtractor extractor = mock(SemanticMemoryExtractor.class);
         SemanticMemoryJudge judge = mock(SemanticMemoryJudge.class);
-        TerminalReflectionGenerator reflectionGenerator = mock(TerminalReflectionGenerator.class);
         MemoryProviderEvaluationHarnessService service =
                 new MemoryProviderEvaluationHarnessService(
                         extractor,
                         judge,
-                        reflectionGenerator,
                         false
                 );
 
@@ -35,49 +31,43 @@ class MemoryProviderEvaluationHarnessServiceTest {
 
         assertThat(report.schema()).isEqualTo("springclaw.memory-provider-evaluation.v1");
         assertThat(report.enabled()).isFalse();
-        assertThat(report.total()).isEqualTo(3);
+        assertThat(report.total()).isEqualTo(2);
         assertThat(report.passed()).isZero();
         assertThat(report.failed()).isZero();
-        assertThat(report.skipped()).isEqualTo(3);
+        assertThat(report.skipped()).isEqualTo(2);
         assertThat(report.cases())
                 .extracting(MemoryProviderEvaluationCase::status)
                 .containsOnly("SKIPPED");
-        verifyNoInteractions(extractor, judge, reflectionGenerator);
+        verifyNoInteractions(extractor, judge);
     }
 
     @Test
-    void enabledHarnessRunsExtractorJudgeAndReflectionChecks() {
+    void enabledHarnessRunsExtractorAndJudgeChecks() {
         FakeExtractor extractor = new FakeExtractor();
         FakeJudge judge = new FakeJudge();
-        FakeReflectionGenerator reflectionGenerator = new FakeReflectionGenerator();
         MemoryProviderEvaluationHarnessService service =
                 new MemoryProviderEvaluationHarnessService(
                         extractor,
                         judge,
-                        reflectionGenerator,
                         true
                 );
 
         MemoryProviderEvaluationReport report = service.evaluate();
 
         assertThat(report.enabled()).isTrue();
-        assertThat(report.total()).isEqualTo(3);
-        assertThat(report.passed()).isEqualTo(3);
+        assertThat(report.total()).isEqualTo(2);
+        assertThat(report.passed()).isEqualTo(2);
         assertThat(report.failed()).isZero();
         assertThat(report.skipped()).isZero();
         assertThat(report.cases())
                 .extracting(MemoryProviderEvaluationCase::caseId)
                 .containsExactly(
                         "provider_semantic_extraction_json",
-                        "provider_semantic_judge_grounding",
-                        "provider_terminal_reflection_grounding"
+                        "provider_semantic_judge_grounding"
                 );
         assertThat(extractor.context.runId()).isEqualTo("provider-eval-run-1");
         assertThat(judge.candidate.content())
                 .contains("short Chinese progress summaries");
-        assertThat(reflectionGenerator.context.events())
-                .extracting(event -> event.eventKey())
-                .contains("chat:provider-eval-run-1:user");
     }
 
     private static final class FakeExtractor implements SemanticMemoryExtractor {
@@ -123,26 +113,6 @@ class MemoryProviderEvaluationHarnessServiceTest {
                     false,
                     false,
                     "The candidate is grounded in the user event."
-            );
-        }
-    }
-
-    private static final class FakeReflectionGenerator implements TerminalReflectionGenerator {
-        private TerminalMemoryExtractionContext context;
-
-        @Override
-        public TerminalReflectionResult reflect(
-                TerminalMemoryExtractionContext context
-        ) {
-            this.context = context;
-            return new TerminalReflectionResult(
-                    "springclaw.terminal-reflection.v1",
-                    "SUCCESS",
-                    "When users request progress updates, keep them concise and in Chinese.",
-                    "future progress-update tasks",
-                    "",
-                    List.of("run:provider-eval-run-1", "event:chat:provider-eval-run-1:user"),
-                    0.84
             );
         }
     }

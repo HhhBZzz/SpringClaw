@@ -7,8 +7,6 @@ import com.springclaw.service.memory.extraction.SemanticMemoryExtractor;
 import com.springclaw.service.memory.extraction.SemanticMemoryJudge;
 import com.springclaw.service.memory.extraction.SemanticMemoryJudgeVerdict;
 import com.springclaw.service.memory.extraction.TerminalMemoryExtractionContext;
-import com.springclaw.service.memory.extraction.TerminalReflectionGenerator;
-import com.springclaw.service.memory.extraction.TerminalReflectionResult;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -26,27 +24,19 @@ public class MemoryProviderEvaluationHarnessService {
             "springclaw.semantic-memory-extraction.v1";
     private static final String SEMANTIC_JUDGE_SCHEMA =
             "springclaw.semantic-memory-judge.v1";
-    private static final String TERMINAL_REFLECTION_SCHEMA =
-            "springclaw.terminal-reflection.v1";
 
     private final SemanticMemoryExtractor extractor;
     private final SemanticMemoryJudge judge;
-    private final TerminalReflectionGenerator reflectionGenerator;
     private final boolean enabled;
 
     public MemoryProviderEvaluationHarnessService(
             SemanticMemoryExtractor extractor,
             SemanticMemoryJudge judge,
-            TerminalReflectionGenerator reflectionGenerator,
             @Value("${springclaw.memory.evaluation.provider-harness-enabled:false}")
             boolean enabled
     ) {
         this.extractor = Objects.requireNonNull(extractor, "extractor");
         this.judge = Objects.requireNonNull(judge, "judge");
-        this.reflectionGenerator = Objects.requireNonNull(
-                reflectionGenerator,
-                "reflectionGenerator"
-        );
         this.enabled = enabled;
     }
 
@@ -58,8 +48,7 @@ public class MemoryProviderEvaluationHarnessService {
         ExtractionCheck extraction = evaluateExtraction(context);
         List<MemoryProviderEvaluationCase> cases = List.of(
                 extraction.result(),
-                evaluateJudge(context, extraction.candidate()),
-                evaluateReflection(context)
+                evaluateJudge(context, extraction.candidate())
         );
         return report(true, cases);
     }
@@ -134,35 +123,6 @@ public class MemoryProviderEvaluationHarnessService {
         }
     }
 
-    private MemoryProviderEvaluationCase evaluateReflection(
-            TerminalMemoryExtractionContext context
-    ) {
-        String caseId = "provider_terminal_reflection_grounding";
-        try {
-            TerminalReflectionResult reflection =
-                    reflectionGenerator.reflect(context);
-            boolean valid = reflection != null
-                    && TERMINAL_REFLECTION_SCHEMA.equals(reflection.schema())
-                    && hasText(reflection.lesson())
-                    && score(reflection.confidence())
-                    && !reflection.evidenceRefs().isEmpty()
-                    && allowedEvidenceRefs(context).containsAll(reflection.evidenceRefs());
-            return new MemoryProviderEvaluationCase(
-                    caseId,
-                    "Provider terminal reflection grounding",
-                    valid ? "PASSED" : "FAILED",
-                    valid
-                            ? "Reflection returned a reusable grounded lesson."
-                            : "Reflection lacked valid schema, lesson, confidence, or grounded evidence.",
-                    reflection == null
-                            ? List.of("run:" + context.runId())
-                            : reflection.evidenceRefs()
-            );
-        } catch (Exception ex) {
-            return failed(caseId, "Provider terminal reflection grounding", ex);
-        }
-    }
-
     private MemoryProviderEvaluationReport report(
             boolean enabled,
             List<MemoryProviderEvaluationCase> cases
@@ -197,10 +157,6 @@ public class MemoryProviderEvaluationHarnessService {
                 skipped(
                         "provider_semantic_judge_grounding",
                         "Provider semantic judge grounding"
-                ),
-                skipped(
-                        "provider_terminal_reflection_grounding",
-                        "Provider terminal reflection grounding"
                 )
         );
     }

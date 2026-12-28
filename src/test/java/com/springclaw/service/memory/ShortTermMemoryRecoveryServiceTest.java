@@ -7,10 +7,12 @@ import com.springclaw.domain.entity.MessageEvent;
 import com.springclaw.service.event.MessageEventService;
 import com.springclaw.service.event.ShortTermChatEventRead;
 import com.springclaw.service.memory.store.RedisShortTermMemoryStore;
+import com.springclaw.testsupport.ExternalServiceGuard;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 
@@ -31,7 +33,10 @@ import static org.mockito.Mockito.when;
  *   - rebuild 获取 per-scope lease，委托 store.mergeRecovery，然后释放 lease；
  *   - personal-session owner 与 claim 不符时，在查询 chat 事件前抛错；
  *   - 持久化行高于 watermark 的不并入。
+ *
+ * 依赖 REDIS_HOST / REDIS_PORT 指向的 Redis(scripts/it.sh 会导出),没有 REDIS_PORT 时整个类跳过。
  */
+@EnabledIfEnvironmentVariable(named = "REDIS_PORT", matches = ".+")
 class ShortTermMemoryRecoveryServiceTest {
 
     private static RedissonClient redisson;
@@ -42,8 +47,11 @@ class ShortTermMemoryRecoveryServiceTest {
 
     @BeforeAll
     static void setUpRedis() {
+        // 自己建的客户端不经过 Spring 上下文,守卫看不到,所以连接前显式过一遍:本机 6379 上可能是别人正在用的服务。
+        String address = "redis://" + System.getenv().getOrDefault("REDIS_HOST", "127.0.0.1") + ":" + System.getenv("REDIS_PORT");
+        ExternalServiceGuard.refuseDefaultEndpoint(address, "Redis", 6379);
         org.redisson.config.Config config = new org.redisson.config.Config();
-        config.useSingleServer().setAddress("redis://127.0.0.1:6379");
+        config.useSingleServer().setAddress(address);
         redisson = Redisson.create(config);
     }
 

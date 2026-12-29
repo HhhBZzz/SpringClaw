@@ -266,10 +266,14 @@ class PersistedJsonShapeBaselineTest {
         return node.toString();
     }
 
-    /** RabbitMQ 线格式:头映射 + 体字符串。 */
+    /**
+     * RabbitMQ 线格式:头映射 + contentType + 体字符串。contentType 是转换器设在 MessageProperties 上的,
+     * 不在 headers 里;消费端的转换器靠它判断认不认这条消息,所以单独记一项(没设就照记 null)。
+     */
     private static Map<String, Object> wireForm(Message message) {
         Map<String, Object> form = new LinkedHashMap<>();
         form.put("headers", message.getMessageProperties().getHeaders());
+        form.put("contentType", message.getMessageProperties().getContentType());
         form.put("body", body(message));
         return form;
     }

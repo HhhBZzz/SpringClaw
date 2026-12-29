@@ -43,7 +43,7 @@
 ## 通用约定
 
 - 路径缩写:`M/` = `src/main/java/com/springclaw/`,`T/` = `src/test/java/com/springclaw/`,`R/` = `src/main/resources/`,`TR/` = `src/test/resources/`。
-- 基线工具(Task 3 起可用):`UpgradeBaseline`(包 `com.springclaw.testsupport`)。加 `-Dspringclaw.baseline.record=true` 是记录模式(写基线文件并通过);不加是比对模式(缺文件或内容不同即失败)。`-Dspringclaw.baseline.dir=<子目录>` 指定读写 `TR/upgrade-baseline/` 下的哪个子目录,不给就是根目录。基线文件随代码提交:根目录下的是旧栈写的内容,只许在旧栈上记录;`after-upgrade/` 下的是新栈写的(Task 17)。
+- 基线工具(Task 3 起可用):`UpgradeBaseline`(包 `com.springclaw.testsupport`)。加 `-Dspringclaw.baseline.record=true` 是记录模式(写基线文件并通过);不加是比对模式(缺文件或内容不同即失败)。`-Dspringclaw.baseline.dir=<子目录>` 指定读写 `TR/upgrade-baseline/` 下的哪个子目录,不给就是根目录。基线文件随代码提交:根目录下的是旧栈写的内容,只许在旧栈上记录;`after-upgrade/` 下的是新栈写的(Task 14 记向量记录 1 份,Task 17 记 11 份)。
 - 「故意改坏」自检:改坏 → 跑指定测试、必须失败 → 还原(`git diff` 确认还原干净)→ 再跑通过。结果写进交付记录。
 - 提交:每个任务末尾一次提交,`git add` 只加本任务列出的文件;提交说明用中文,前缀沿用仓库习惯(`test(...)`、`build(...)`、`fix(...)`、`refactor(...)`、`docs(...)`),结尾一行 `Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>`。
 - 交付记录:每个任务结束时写一段「改了什么 / 测试增删 / 没验证到的」,攒起来给 PR 描述用(G4 要求测试增删逐条说明)。
@@ -351,11 +351,11 @@ oldStackVectorRecordIsRecordedForUpgrade()            // store.add(一条固定�
 
 第三条为什么看发出去的请求、而不只看计数:`VectorMemoryService.searchFromVector`(`M/service/memory/impl/VectorMemoryService.java:153–196`)带过滤条件的检索抛异常时,会退回再发一次**不带**过滤条件的检索、在内存里按元数据过滤一遍;这条退回路径不计数、不打日志,只有第二次也抛才让 `vectorFailureCount` 加一。退回之后召回结果照样正确,所以只看结果和计数都发现不了。发出去的请求不一样:没退回时每次召回 1 次检索、带过滤条件;退回时 2 次,第 2 次没有 `filterExpression`。夹具是整个类共用的,替身上的调用会跨用例累计,所以第三条开头先 `clearInvocations(observed)`。
 
-第三条在旧栈上的实测结果(2026-12-30):红——每次召回 2 次检索(第 1 次带过滤条件,在 Redis 里报 `JedisDataException: Syntax error`;第 2 次不带),所以提交时带 `@Disabled`,Task 18 启用。触发的是键里的「:」与「-」(飞书会话键都带「:」),不是单引号:1.1.2 的 `RedisFilterExpressionConverter` 不做 RediSearch 层的转义;把键里的这两个字符临时去掉、单引号保留,第三条就是绿的。详见设计文档附录 A「现状实测」。
+第三条在旧栈上的实测结果(2026-12-30):红——每次召回 2 次检索(第 1 次带过滤条件,在 Redis 里报 `JedisDataException: Syntax error`;第 2 次不带),所以提交时带 `@Disabled`。升级后它也转不了绿——2.1.1 的转换器不转义「:」——怎么处理见 Task 18 Step 1。触发的是键里的「:」与「-」(飞书会话键都带「:」),不是单引号:1.1.2 的 `RedisFilterExpressionConverter` 不做 RediSearch 层的转义;把键里的这两个字符临时去掉、单引号保留,第三条就是绿的。详见设计文档附录 A「现状实测」。
 
 `VectorStore.add` 只收 `List<Document>`(第四条是 `store.add(List.of(document))`)。基线记的是这条键的 JSON 内容,不记 `DUMP` 的字节:`RedisVectorStore` 用 `JSON.SET`(根路径)写入,键类型是 JSON(`TYPE` 返回 `ReJSON-RL`),`HGETALL` 对它报 `WRONGTYPE`;`DUMP` 的字节绑着服务器与模块自己的序列化格式,CI 的 Redis 镜像与本机的不是同一个构建。`client.jsonGet(key)` 返回服务端解析后的对象(整数会变成小数,`canonicalJson` 写回整数形式)。这个调用与 Task 18 的 `jsonSetWithEscape` 在 Jedis 6.0.0 与 8.0.2 上签名相同,Task 9 换客户端类型后调用处不用改。
 
-- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT -Dspringclaw.baseline.record=true`,Expected: 全过;跑完 `git status --porcelain` 里已跟踪文件零改动——记录模式会连带重写 Task 3–5 的基线,内容相同时看不出差别,若有已跟踪文件被改,把差异存证后还原,不要提交(原因见 Task 8 Step 0)。再不带 `-Dspringclaw.baseline.record=true` 连跑 2 次,Expected: 两次都全过(确认 `jsonGet` 读回的内容每次一样;不一样就停下报告,不要自己加别的过滤)。「故意改坏」三次,每次还原后都再跑一次确认 PASS:① 改坏基线里的一个值,Expected: 第四条 FAIL;② 把 `recallNeverCrossesUsers` 期望的 userId 改成另一个用户,Expected: 第二条 FAIL;③ 模拟退回——临时把 `AdditionalAnswers.delegatesTo(store)` 换成自定义的 `Answer`:凡是 `getFilterExpression() != null` 的 `similaritySearch` 都抛 `IllegalStateException`(不能只抛第一次:夹具全类共用,第三条排在其它用例之后执行,「只抛第一次」会被前面的用例用掉),其余照旧转给真实库,Expected: 第三条 FAIL(每次召回 2 次检索,共 4 次,一半没有过滤条件),另两条关于召回结果的断言照样通过(退回之后在内存里过滤,结果相同)。这个改坏只在第三条本来是绿的时候才有意义;旧栈上第三条本来就红(见上面「实测结果」),要先临时把键里的「:」「-」去掉(单引号保留)得到绿,再加这个改坏。`quoteInSessionKeyIsHandledWithoutFallback` 若在旧栈上失败而前两条通过:给它加 `@Disabled("旧栈现状:…")` 并写明失败时看到了几次检索、哪一次没有过滤条件,Task 18 启用**。若某次运行只在 `ModelWireBaselineTest.failureDecisionsTable` 失败、差异是某格的 `reason` 变成「上游模型服务返回 50x…」:那是 Task 8 Step 0 要修的已知不稳定(端口号里碰巧带 502/503/504/429),同一条命令重跑一次,两次的命令与结果都写进报告
+- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT -Dspringclaw.baseline.record=true`,Expected: 全过;跑完 `git status --porcelain` 里已跟踪文件零改动——记录模式会连带重写 Task 3–5 的基线,内容相同时看不出差别,若有已跟踪文件被改,把差异存证后还原,不要提交(原因见 Task 8 Step 0)。再不带 `-Dspringclaw.baseline.record=true` 连跑 2 次,Expected: 两次都全过(确认 `jsonGet` 读回的内容每次一样;不一样就停下报告,不要自己加别的过滤)。「故意改坏」三次,每次还原后都再跑一次确认 PASS:① 改坏基线里的一个值,Expected: 第四条 FAIL;② 把 `recallNeverCrossesUsers` 期望的 userId 改成另一个用户,Expected: 第二条 FAIL;③ 模拟退回——临时把 `AdditionalAnswers.delegatesTo(store)` 换成自定义的 `Answer`:凡是 `getFilterExpression() != null` 的 `similaritySearch` 都抛 `IllegalStateException`(不能只抛第一次:夹具全类共用,第三条排在其它用例之后执行,「只抛第一次」会被前面的用例用掉),其余照旧转给真实库,Expected: 第三条 FAIL(每次召回 2 次检索,共 4 次,一半没有过滤条件),另两条关于召回结果的断言照样通过(退回之后在内存里过滤,结果相同)。这个改坏只在第三条本来是绿的时候才有意义;旧栈上第三条本来就红(见上面「实测结果」),要先临时把键里的「:」「-」去掉(单引号保留)得到绿,再加这个改坏。`quoteInSessionKeyIsHandledWithoutFallback` 若在旧栈上失败而前两条通过:给它加 `@Disabled("旧栈现状:…")` 并写明失败时看到了几次检索、哪一次没有过滤条件,留给 Task 18 Step 1 处理**。若某次运行只在 `ModelWireBaselineTest.failureDecisionsTable` 失败、差异是某格的 `reason` 变成「上游模型服务返回 50x…」:那是 Task 8 Step 0 要修的已知不稳定(端口号里碰巧带 502/503/504/429),同一条命令重跑一次,两次的命令与结果都写进报告
 - [ ] **Step 3:Commit** `test(upgrade): 换栈护栏——向量召回隔离与旧格式向量记录`
 
 ### Task 8:PR-0 收尾
@@ -711,8 +711,11 @@ syncReplyKeepsReasoningOutOfLaterRequestsAndLedger()     // POST /api/chat/send:
 **Files:**
 - Modify: 13 个 `@SpringBootTest` 类里还没转绿的(逐个:`T/` 下检索 `@SpringBootTest`)
 - Modify: Task 2–7 的护栏测试(只在 Task 9 的签名改动尚未覆盖到时)
+- Modify: `T/com/springclaw/testsupport/UpgradeBaseline.java`(加一个带目录参数的重载)
+- Create(记录模式生成):`TR/upgrade-baseline/after-upgrade/redis-vector-record.json`
 
 - [ ] **Step 1:逐个跑全部 `*IT` 类**(`T/` 下检索文件名以 `IT.java` 结尾的类,原有的加本计划新增的;`scripts/it.sh mvn -o verify -Dit.test=<类名>`),把失败按原因归类:(a)包名或 API 改名;(b)默认值变化(测试自身的序列化写法);(c)产品行为变化;(d)三方依赖与 Boot 4 不兼容(Redisson、XXL-JOB、飞书 SDK)。(a)(b) 直接修测试;(c) 先确认是设计文档允许的变化,不是就停下来查;(d) 按「最小必要升级」只升过不了的那一个、升到能搭配的最低版本,并在交付记录里写明。会起 Spring 上下文、但类名以 `Test` 结尾的 5 个类归 Surefire 管,逐个用 `scripts/it.sh mvn -o test -Dtest=<类名>` 跑,失败同样按上面的原因归类:`ToolInvocationProposalRepositoryTest`、`WorkspaceFencingTokenAllocatorTest`、`WorkspaceMutationLeaseConcurrencyTest`、`WorkspaceMutationLeaseRepositoryTest`、`ExternalServiceGuardTest`
+  - 已知会红、处理方式已定的一个:`VectorRecallIsolationIT.oldStackVectorRecordIsRecordedForUpgrade`。2.1.1 的 `RedisVectorStore.doAdd` 在余弦距离(默认)下写入前会归一化向量(设计文档 R7;2026-12-30 读 2.1.1 的字节码确认,1.1.2 没有这一步),固定向量 `[0.2, 0.2, 0.2, 0.2]` 写进去成了 `[0.5, 0.5, 0.5, 0.5]`,与根目录那份旧栈记的基线不一致。这是设计文档写明的变化,不属于要停下来查的 (c)。处理:① 给 `UpgradeBaseline` 加重载 `assertEqualsToBaseline(String directory, String name, String actual)`,原来的两参方法转调它(目录照旧取系统属性);② 这条用例改名为 `vectorRecordIsRecorded()`,比对 `after-upgrade` 目录;③ 记录一次:`scripts/it.sh mvn -o test -Dtest=VectorRecallIsolationIT -Dspringclaw.baseline.dir=after-upgrade -Dspringclaw.baseline.record=true`,Expected: `git status --porcelain` 里只多出 `TR/upgrade-baseline/after-upgrade/redis-vector-record.json` 一个未跟踪文件,根目录基线零改动;④ 把它和根目录那份 `diff`,不同的只有 `embedding` 的四个值,多出别的差异就停下来查;⑤ 再去掉 `-Dspringclaw.baseline.record=true` 与 `-Dspringclaw.baseline.dir=after-upgrade` 跑 ③ 的命令,Expected: PASS。根目录那份不要动——Task 18 靠它取旧栈写的记录
 - [ ] **Step 2:全量回归**:`scripts/it.sh mvn -o -B -ntp verify`,Expected: BUILD SUCCESS、0 失败 0 错误;`RedisShortTermMemoryStoreTest`、`ShortTermMemoryRecoveryServiceTest`、`VectorRecallIsolationIT` 在 `scripts/it.sh` 下确实执行了(不在 Skipped 里)。对照 Task 8 记下的用例数,逐条写明增删(G4)
 - [ ] **Step 3:Commit** `test(upgrade): 集成测试迁到 Boot 4 与 Spring AI 2.1.1`
 - [ ] **Step 4:请用户点头后推送并开 PR-1**(标题「升到 Spring Boot 4.2.1 + Spring AI 2.1.1 + Jackson 3」;正文:依赖与配置键清单、请求体差异清单(Task 10 Step 6)、失败决策基线变化的格子(Task 11 Step 6)、手写 mapper 结论表、测试增删、已知变化)。之后的 Task 16–18 往同一个 PR 追加提交;CI 由应用监控,不自行轮询
@@ -764,11 +767,11 @@ syncReplyKeepsReasoningOutOfLaterRequestsAndLedger()     // POST /api/chat/send:
 
 ```java
 readsEverythingTheOlderStackWrote()     // 对 PERSISTED 里的 11 个基线名逐个执行 readBaseline("", 名字)
-readsEverythingTheNewerStackWrote()     // assumeTrue(!baselineNames("after-upgrade").isEmpty());对 PERSISTED 里的 11 个基线名逐个执行 readBaseline("after-upgrade", 名字)
+readsEverythingTheNewerStackWrote()     // assumeTrue(baselineNames("after-upgrade").containsAll(PERSISTED));对 PERSISTED 里的 11 个基线名逐个执行 readBaseline("after-upgrade", 名字)
 ```
 
-- [ ] **Step 2:跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: `readsEverythingTheOlderStackWrote` PASS(`after-upgrade` 目录此时不存在,第二个用例跳过)。哪份读不出,就是 Task 12 没抓到的真问题,修到读得出**
-- [ ] **Step 3:记录升级后写出的内容**:跑 `mvn -o test -Dtest='PersistedJsonShapeBaselineTest,PersistedJsonCompatibilityTest' -Dspringclaw.baseline.dir=after-upgrade -Dspringclaw.baseline.record=true`,Expected: `TR/upgrade-baseline/after-upgrade/` 下生成 11 份,根目录那 11 份没有变化(`git status` 里不出现)。`diff -r` 两个目录:不同的只应是 Task 12 Step 3 已说明的 RabbitMQ 线格式(如有),出现别的差异回到 Task 12 查。再跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: 两个用例都 PASS
+- [ ] **Step 2:跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: `readsEverythingTheOlderStackWrote` PASS(此时 `after-upgrade/` 里只有 Task 14 记的 `redis-vector-record`,11 份持久化基线还没记,第二个用例跳过)。哪份读不出,就是 Task 12 没抓到的真问题,修到读得出**
+- [ ] **Step 3:记录升级后写出的内容**:跑 `mvn -o test -Dtest='PersistedJsonShapeBaselineTest,PersistedJsonCompatibilityTest' -Dspringclaw.baseline.dir=after-upgrade -Dspringclaw.baseline.record=true`,Expected: `TR/upgrade-baseline/after-upgrade/` 下新生成 11 份(Task 14 记的 `redis-vector-record.json` 已在,共 12 份),根目录那 11 份没有变化(`git status` 里不出现)。`diff -r` 两个目录:不同的只应是 Task 12 Step 3 已说明的 RabbitMQ 线格式(如有),外加只在新目录里的 `redis-vector-record.json`(Task 14 Step 1);出现别的差异回到 Task 12 查。再跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: 两个用例都 PASS
 - [ ] **Step 4:在旧栈上验证「旧读新」**:`mkdir -p /tmp/sc-upgrade-old && git archive <PR-0 的最后一个提交> | tar -x -C /tmp/sc-upgrade-old`(只是导出一份文件,不登记任何 git 状态);把 `PersistedJsonCompatibilityTest.java` 和 `TR/upgrade-baseline/` 整个目录拷进去(不提交);在那里跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: 两个用例都 PASS(旧栈的 Jackson 2 与旧转换器读得出新栈写的内容)。不通过的那份,查清是哪个字段,回到 Task 12 处理
 - [ ] **Step 5:删除 `/tmp/sc-upgrade-old`;Commit** `test(upgrade): 持久化 JSON 新旧版本互读`
 
@@ -778,7 +781,12 @@ readsEverythingTheNewerStackWrote()     // assumeTrue(!baselineNames("after-upgr
 - Modify: `T/com/springclaw/service/memory/VectorRecallIsolationIT.java`
 - Create(只在 Step 2 不通过时):`docs/runbooks/vector-index-rebuild.md`
 
-- [ ] **Step 1:启用 `quoteInSessionKeyIsHandledWithoutFallback`**(Task 7 若给它加了 `@Disabled` 就去掉),跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT`,Expected: 已有用例全过。背景:旧栈上这一条是 `@Disabled`——带「:」「-」的键让 1.1.2 的过滤检索报 `Syntax error`(设计文档附录 A「现状实测」);2.1.1 的 `RedisFilterExpressionConverter` 已有 `escapeTagValue` / `escapeTextValue`(读 jar 核实过),预期直接转绿。转绿后做一次「模拟退回」的故意改坏(让带过滤条件的 `similaritySearch` 都抛一次异常),Expected: 这一条 FAIL,还原后 PASS;启用后仍红就停下报告,不要放宽断言
+- [ ] **Step 1:处理第三条 `quoteInSessionKeyIsHandledWithoutFallback`——把升级修好的一半钉成绿的,没修好的一半如实留着**。跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT`。背景(2026-12-30 核实,详见设计文档附录 A「现状实测」):2.1.1 的 `RedisFilterExpressionConverter.escapeTagValue` 转义 `$ ' ( ) * - [ \ ] { | }`,不含「:」,而 RediSearch 的裸标签词里「:」必须转义。所以升级后 `userId` 那次召回(`user-o'neil`)不再退回,`sessionKey` 那次(`feishu:ou_o'neil`)仍报 `Syntax error`、仍退回,第三条原样启用仍是红的。做法:
+  1. 新增 `dashAndQuoteInUserIdIsHandledWithoutFallback()`:`clearInvocations(observed)`;`memoryService.recallByUser("user-o'neil", "过敏", 5)`;`verify(observed, times(1)).similaritySearch(ArgumentCaptor<SearchRequest>)`,捕获到的请求 `getFilterExpression()` 非空;`runtimeStatus().vectorFailureCount()` 为 0。Expected: PASS(旧栈上这种写法是红的——`userId` 里的「-」让过滤检索报 `Syntax error`)。
+  2. 第三条临时去掉 `@Disabled` 跑一次,Expected: FAIL(`sessionKey` 那次 2 次检索、`userId` 那次 1 次,共 3 次,与断言的 2 次不符;失败原文记进交付记录)。然后继续留着 `@Disabled`,原因改成:「升级后仍红:2.1.1 的 `escapeTagValue` 转义 `$ ' ( ) * - [ \ ] { | }`,不含「:」,而 RediSearch 的裸标签词里「:」必须转义——带「:」的会话键(飞书会话键都是)的服务端过滤仍报 `JedisDataException: Syntax error`、仍退回,靠取回后的逐条比对保证隔离。修法见设计文档附录 A「现状实测」,修好后启用」。
+  3. 对新增的那一条做「模拟退回」的故意改坏(凡是 `getFilterExpression() != null` 的 `similaritySearch` 都抛 `IllegalStateException`),Expected: 新增的那一条 FAIL,还原后 PASS。
+  4. 类头 Javadoc 里「单引号不触发降级」那句与实测不符,按实测改掉;第四条(Task 14 已改名为 `vectorRecordIsRecorded`)里 `Map.of("key", key, "json", client.jsonGet(key))` 之前先断言 `jsonGet` 的结果非空,免得键不存在时先抛 `NullPointerException`、看不出是「与基线不一致」。
+  Expected: 除第三条外全过
 - [ ] **Step 2:加 `recordWrittenByOldStackIsRecalled()`**:从 `UpgradeBaseline.baselineResource("", "redis-vector-record")` 用 `UpgradeBaseline.newMapper().readValue(文本, Map.class)` 取出 `key` 与 `json`,`client.jsonSetWithEscape(key, Path2.of("$"), json 那一部分)`,再用同一个索引与前缀建 `VectorMemoryService`;断言 `recallBySession("baseline-session", "基线", 5)` 里有 `id` 等于 `baseline-doc` 的文档。跑同一个命令,Expected: PASS(两版的键、字段、建索引语句一致;旧记录里的向量没有归一化,新版本查询前会归一化,余弦距离不受影响)
 - [ ] **Step 3:不通过时**:按 R7 写重建步骤到 `docs/runbooks/vector-index-rebuild.md`(以代码里实际的写入入口为准;写明重建会产生一次嵌入调用),并告知用户;不擅自重建任何索引
 - [ ] **Step 4:Commit** `test(upgrade): 旧版本写入的向量记录新版本能召回`
@@ -948,7 +956,7 @@ deepSeekThinkingBehaviourIsRecorded()               // 配置了 DEEPSEEK 时:�
 | R4 Jackson 3 默认值 | Task 4;Task 12 |
 | R5 持久化 JSON 新旧互读 | Task 4;Task 12;Task 17 |
 | R6 Flyway 11 → 12 | Task 19 |
-| R7 向量索引格式 | Task 7;Task 18 |
+| R7 向量索引格式 | Task 7;Task 14(记录内容的那份基线换成新栈写的);Task 18 |
 | R8 Spring AI 行为变化 | Task 13(含 Step 8 的三项核对);Task 10 Step 6;Task 14 |
 | R9 思考内容回传 | Task 2;Task 9 Step 4;Task 13 Step 5–6;Task 23 |
 | R10 三方依赖兼容 | Task 9 Step 7;Task 14 Step 1 的 (d) 类 |

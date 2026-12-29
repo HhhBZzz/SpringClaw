@@ -338,30 +338,45 @@ aMessageThatAlwaysFailsIsProcessedThreeTimesThenDeadLettered() {
   - `TestRedisClients.singleton(String host, int port)`(旧栈返回 `JedisPooled`;Task 9 换成 `RedisClient`,调用方不变)。
   - `VectorRecallIsolationIT`(真实 Redis Stack;类上 `@EnabledIfEnvironmentVariable(named = "REDIS_PORT", matches = ".+")`;`@BeforeAll` 先调 `ExternalServiceGuard.refuseDefaultEndpoint(address, "Redis", 6379)`,写法照抄 `RedisShortTermMemoryStoreTest`)。
 
-夹具:`ConstantEmbeddingModel`(内部类,实现 `EmbeddingModel`:`call(EmbeddingRequest)` 给每条输入返回同一个 4 维向量 `[0.2f,0.2f,0.2f,0.2f]`,`embed(Document)` 返回同一个向量,`dimensions()` = 4;两栈的 `embed(Document)` 都是必须实现的抽象方法,结果用 `new Embedding(vector, index)` 构造,两栈的构造器都是 `(float[], Integer)`);索引名与键前缀用固定值 `springclaw-upgrade-baseline` / `springclaw-upgrade-baseline:`(跑之前先 `FT.DROPINDEX … DD` 清掉上次残留,跑完再清一次);`RedisVectorStore.builder(client, EMBEDDINGS).indexName(..).prefix(..).initializeSchema(true).metadataFields(tag("sessionKey"), tag("channel"), tag("userId"), tag("role"), numeric("timestamp")).build()`;被测对象 `new VectorMemoryService(store, true, 12)`。
+夹具:`ConstantEmbeddingModel`(内部类,实现 `EmbeddingModel`:`call(EmbeddingRequest)` 给每条输入返回同一个 4 维向量 `[0.2f,0.2f,0.2f,0.2f]`,`embed(Document)` 返回同一个向量,`dimensions()` = 4;两栈的 `embed(Document)` 都是必须实现的抽象方法,结果用 `new Embedding(vector, index)` 构造,两栈的构造器都是 `(float[], Integer)`);索引名与键前缀用固定值 `springclaw-upgrade-baseline` / `springclaw-upgrade-baseline:`(跑之前先 `FT.DROPINDEX … DD` 清掉上次残留,跑完再清一次);`RedisVectorStore.builder(client, EMBEDDINGS).indexName(..).prefix(..).initializeSchema(true).metadataFields(tag("sessionKey"), tag("channel"), tag("userId"), tag("role"), numeric("timestamp")).build()`;接着调 `store.afterPropertiesSet()`(索引在这一步建;`build()` 不建,不经 Spring 容器要自己调)。观测点 `VectorStore observed = mock(VectorStore.class, AdditionalAnswers.delegatesTo(store))`:Mockito 的接口替身,只记录调用,所有调用原样转给真实库(两版 `VectorStore` 的抽象方法相同,升级后这一行不用改);被测对象 `new VectorMemoryService(observed, true, 12)`。
 
 - [ ] **Step 1:写测试**(两条文档:`sessionKey = "feishu:ou_o'neil"`、`userId = "user-o'neil"` 的「花生过敏」;`sessionKey = "boring-session"`、`userId = "plain-user"` 的「喜欢徒步」)
 
 ```java
 recallWithQuoteInSessionKeyReturnsOnlyThatSession()   // recallBySession("feishu:ou_o'neil", "过敏", 5):非空;每条 metadata 的 sessionKey 都等于入参【Review Focus 4】
 recallNeverCrossesUsers()                             // recallByUser("user-o'neil", "过敏", 5):非空;每条 metadata 的 userId 都等于入参【Review Focus 4】
-quoteInSessionKeyIsHandledWithoutFallback()           // 上面两次召回之后 runtimeStatus().vectorFailureCount() == 0
+quoteInSessionKeyIsHandledWithoutFallback()           // clearInvocations(observed);上面两次召回之后:verify(observed, times(2)).similaritySearch(ArgumentCaptor<SearchRequest>)——恰好 2 次,每次召回 1 次;每个请求的 getFilterExpression() 都非空;runtimeStatus().vectorFailureCount() == 0
 oldStackVectorRecordIsRecordedForUpgrade()            // store.add(一条固定文档:new Document("baseline-doc", "基线向量记录", metadata)——sessionKey "baseline-session"、channel "api"、userId "baseline-user"、role "assistant"、timestamp 1L;向量由 ConstantEmbeddingModel 现算,这个构造器两栈都有);UpgradeBaseline.assertEqualsToBaseline("redis-vector-record", UpgradeBaseline.canonicalJson(Map.of("key", <前缀>baseline-doc, "json", client.jsonGet(<那个键>))))
 ```
 
-基线记的是这条键的 JSON 内容,不记 `DUMP` 的字节:`RedisVectorStore` 用 `JSON.SET`(根路径)写入,键类型是 JSON(`TYPE` 返回 `ReJSON-RL`),`HGETALL` 对它报 `WRONGTYPE`;`DUMP` 的字节绑着服务器与模块自己的序列化格式,CI 的 Redis 镜像与本机的不是同一个构建。`client.jsonGet(key)` 返回服务端解析后的对象(整数会变成小数,`canonicalJson` 写回整数形式)。这个调用与 Task 18 的 `jsonSetWithEscape` 在 Jedis 6.0.0 与 8.0.2 上签名相同,Task 9 换客户端类型后调用处不用改。
+第三条为什么看发出去的请求、而不只看计数:`VectorMemoryService.searchFromVector`(`M/service/memory/impl/VectorMemoryService.java:153–196`)带过滤条件的检索抛异常时,会退回再发一次**不带**过滤条件的检索、在内存里按元数据过滤一遍;这条退回路径不计数、不打日志,只有第二次也抛才让 `vectorFailureCount` 加一。退回之后召回结果照样正确,所以只看结果和计数都发现不了。发出去的请求不一样:没退回时每次召回 1 次检索、带过滤条件;退回时 2 次,第 2 次没有 `filterExpression`。夹具是整个类共用的,替身上的调用会跨用例累计,所以第三条开头先 `clearInvocations(observed)`。
 
-- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT -Dspringclaw.baseline.record=true`,Expected: 全过;再不带 `-Dspringclaw.baseline.record=true` 跑一次,Expected: 仍全过(确认 `jsonGet` 读回的内容每次一样;不一样就停下报告,不要自己加别的过滤)。`quoteInSessionKeyIsHandledWithoutFallback` 若在旧栈上失败而前两条通过:给它加 `@Disabled("旧栈现状:…")` 并写明,Task 18 启用**
+`VectorStore.add` 只收 `List<Document>`(第四条是 `store.add(List.of(document))`)。基线记的是这条键的 JSON 内容,不记 `DUMP` 的字节:`RedisVectorStore` 用 `JSON.SET`(根路径)写入,键类型是 JSON(`TYPE` 返回 `ReJSON-RL`),`HGETALL` 对它报 `WRONGTYPE`;`DUMP` 的字节绑着服务器与模块自己的序列化格式,CI 的 Redis 镜像与本机的不是同一个构建。`client.jsonGet(key)` 返回服务端解析后的对象(整数会变成小数,`canonicalJson` 写回整数形式)。这个调用与 Task 18 的 `jsonSetWithEscape` 在 Jedis 6.0.0 与 8.0.2 上签名相同,Task 9 换客户端类型后调用处不用改。
+
+- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT -Dspringclaw.baseline.record=true`,Expected: 全过;跑完 `git status --porcelain` 里已跟踪文件零改动——记录模式会连带重写 Task 3–5 的基线,内容相同时看不出差别,若有已跟踪文件被改,把差异存证后还原,不要提交(原因见 Task 8 Step 0)。再不带 `-Dspringclaw.baseline.record=true` 连跑 2 次,Expected: 两次都全过(确认 `jsonGet` 读回的内容每次一样;不一样就停下报告,不要自己加别的过滤)。「故意改坏」三次,每次还原后都再跑一次确认 PASS:① 改坏基线里的一个值,Expected: 第四条 FAIL;② 把 `recallNeverCrossesUsers` 期望的 userId 改成另一个用户,Expected: 第二条 FAIL;③ 模拟退回——临时把 `AdditionalAnswers.delegatesTo(store)` 换成自定义的 `Answer`:第一次遇到 `getFilterExpression() != null` 的 `similaritySearch` 就抛 `IllegalStateException`,其余照旧转给真实库,Expected: 第三条 FAIL(共 3 次检索,其中 1 次没有过滤条件),另两条关于召回结果的断言照样通过(退回之后在内存里过滤,结果相同)。`quoteInSessionKeyIsHandledWithoutFallback` 若在旧栈上失败而前两条通过:给它加 `@Disabled("旧栈现状:…")` 并写明失败时看到了几次检索、哪一次没有过滤条件,Task 18 启用**。若某次运行只在 `ModelWireBaselineTest.failureDecisionsTable` 失败、差异是某格的 `reason` 变成「上游模型服务返回 50x…」:那是 Task 8 Step 0 要修的已知不稳定(端口号里碰巧带 502/503/504/429),同一条命令重跑一次,两次的命令与结果都写进报告
 - [ ] **Step 3:Commit** `test(upgrade): 换栈护栏——向量召回隔离与旧格式向量记录`
 
 ### Task 8:PR-0 收尾
 
-**Files:** 无新增;可能修改 Task 1–7 的测试(只在查清原因之后)。
+**Files:**
+- Modify: `T/com/springclaw/service/ai/ModelWireBaselineTest.java`(Step 0:`decide()` 里两行的先后;Step 1:包住 `stall` 场景)
+- Modify: `T/com/springclaw/service/ai/ModelAccessTestSupport.java`(Step 1:加一个包内可见的小工具;它和两个测试类同在 `com.springclaw.service.ai` 包)
+- Modify: `T/com/springclaw/service/ai/ModelAccessGuardTest.java`(Step 1:包住 `stallLongerThanReadTimeoutEndsWithError`)
+- 可能修改 Task 1–7 的其它测试(只在查清原因之后)
 
-- [ ] **Step 1:自检一**——把 `M/service/ai/AiProviderRuntimeFactory.java` 的 `resolveApiPaths` 临时改成永远返回 `/v1/chat/completions`,跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: `baseUrlWithVersionSegmentOrTrailingSlashIsNotDuplicated` FAIL;还原后 PASS
-- [ ] **Step 2:全量回归**:`scripts/it.sh mvn -o -B -ntp verify`,Expected: BUILD SUCCESS、0 失败 0 错误;记下 Surefire 与 Failsafe 汇总里的用例数
-- [ ] **Step 3:Commit**(`git add` 设计文档、本计划、Task 1–7 的全部文件):`test(upgrade): 换栈护栏收尾——全量回归通过`
-- [ ] **Step 4:请用户点头后推送并开 PR-0**(标题「换栈前护栏(不改产品代码)」;正文列出新增用例、每条 `@Disabled` 的原因、Task 3 记录到的 `failure-decisions.json` 内容)。CI 由应用监控,不自行轮询
+- [ ] **Step 0:修 `ModelWireBaselineTest.decide()` 的不稳定**——现在是 `withPortPlaceholder(new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage()))`:先简化失败原因,后把端口换成 `<port>`。`ChatResponsePolicyService.simplifyFailureReason`(`M/service/chat/impl/ChatResponsePolicyService.java:202` 起)按子串判 `"503"`、`"502"`、`"504"`、`"429"`,而报错文案里带着本机的临时端口号(49152–65535,含这些数字串的合计约 3%);碰上时 `failure-decisions.json` 里 `connectRefused`、`stall` 两格的 `reason` 被改写成「上游模型服务返回 504，请求超时。」之类——比对模式偶发变红,记录模式会静默写坏基线(Task 7 的一次记录模式运行里实际发生过)。改成先换端口再简化:
+  ```java
+  error == null ? null : new ChatResponsePolicyService("").simplifyFailureReason(
+          withPortPlaceholder(error.getMessage()))
+  ```
+  Run: `mvn -o test -Dtest=ModelWireBaselineTest`,连跑 3 次。Expected: 3 次都 PASS,跑完 `git status` 为空(基线内容不变:换成 `<port>` 之后文案里没有端口号,简化结果与端口里不含这些数字时相同)。基线内容若变了,停下报告——不要改基线,不要在旧栈上重新记录。
+- [ ] **Step 1:压掉两处框架内部的读超时堆栈**——`ModelAccessGuardTest.stallLongerThanReadTimeoutEndsWithError` 与 `ModelWireBaselineTest.failureDecisionsTable` 的 `stall` 场景,每次运行都让 Spring AI 的 `MessageAggregator` 打 3 段 `ReadTimeoutException` 堆栈(这是 Part 0 新增用例必然触发的框架内部日志;主干的全量回归日志里没有)。在 `ModelAccessTestSupport` 里加一个包内可见的小工具:用 Logback 的 `Logger` 把 `org.springframework.ai.chat.model.MessageAggregator` 临时调到 OFF,`finally` 里恢复;两处测试用它包住触发超时的那一段。不新建全局日志配置,不动主干原有的 ERROR 行与 Reactor Netty 在 macOS 上的告警。Run: `mvn -o test -Dtest=ModelAccessGuardTest,ModelWireBaselineTest`。Expected: 两个类全过;输出里 `MessageAggregator` 0 行
+
+- [ ] **Step 2:自检一**——把 `M/service/ai/AiProviderRuntimeFactory.java` 的 `resolveApiPaths` 临时改成永远返回 `/v1/chat/completions`,跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: `baseUrlWithVersionSegmentOrTrailingSlashIsNotDuplicated` FAIL;还原后 PASS
+- [ ] **Step 3:全量回归**:`scripts/it.sh mvn -o -B -ntp verify`。Expected: BUILD SUCCESS、0 失败 0 错误;Surefire `Tests run: 1364, Failures: 0, Errors: 0, Skipped: 3`(3 条是 `ModelAccessGuardTest` 里等升级后启用的 `@Disabled`);Failsafe `Tests run: 41, Failures: 0, Errors: 0, Skipped: N`,N ≥ 1(`MemoryProviderEvaluationHarnessManualIT`;Task 7 若有 `@Disabled` 的用例也算在内——以实际为准,把被跳过的用例逐条列出并写明原因);日志里 `MessageAggregator` 0 行;` ERROR ` 行与主干对得上(主干 9 行,都是负向用例的预期日志或 Reactor Netty 在 macOS 上的告警),新增的每一行写明是哪条用例的预期日志;跑完 `git status` 只列出本任务改动的文件、无残留容器(`docker ps -a --filter name=springclaw-it-`)。数字对不上就查清原因写进交付记录,不要为了对数字改测试
+- [ ] **Step 4:Commit**(`git add` 只加本任务改动的文件;没有改动就不提交):`test(upgrade): 换栈护栏收尾——全量回归通过`
+- [ ] **Step 5:交付记录**——除常规内容(改了什么 / 测试增删 / 没验证到的)外,附 PR-0 正文的素材:新增用例清单(按任务分组,每条一句话说明守的是什么)、每条 `@Disabled` 的原因与计划启用的任务、Task 3 记录到的 `failure-decisions.json` 内容、测试增删的逐条说明(设计文档 G4)、集成测试要用 `scripts/it.sh`(需要 Docker)来跑的说明
+- [ ] **Step 6:全量回归通过后停下来,请用户点头后推送并开 PR-0**(标题「换栈前护栏(不改产品代码)」;正文 = Step 5 的素材)。CI 由应用监控,不自行轮询
 
 ---
 

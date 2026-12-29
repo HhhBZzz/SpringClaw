@@ -3,6 +3,9 @@ package com.springclaw.architecture;
 import com.springclaw.controller.ChatController;
 import com.springclaw.dto.chat.ChatResponse;
 import com.springclaw.runtime.bridge.RunLifecycleBridge;
+import com.springclaw.runtime.control.RunControlService;
+import com.springclaw.runtime.history.ConversationHistoryDeriver;
+import com.springclaw.runtime.history.ConversationTurn;
 import com.springclaw.runtime.identity.RunIdentityFactory;
 import com.springclaw.service.agent.AgentActionProposalService;
 import com.springclaw.service.agent.AgentRunTraceService;
@@ -26,6 +29,8 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -111,10 +116,14 @@ class ChatHttpShapeBaselineTest {
 
     @Test
     void asyncPollKeepsHitAndMissShapes() throws Exception {
-        mockMvc.perform(get("/api/chat/async/" + RUN_ID))
+        // 未命中的体里 data 是显式的 null,前端若依赖它与「缺省」的区别,升级后靠这份基线抓
+        String miss = body(mockMvc.perform(get("/api/chat/async/" + RUN_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(40404))
-                .andExpect(jsonPath("$.message").value("未找到异步结果: r-1"));
+                .andExpect(jsonPath("$.message").value("未找到异步结果: r-1"))
+                .andReturn());
+
+        UpgradeBaseline.assertShapeEqualsToBaseline("http-chat-async-result-miss", miss);
 
         when(asyncChatResultStore.find(RUN_ID, USER_ID)).thenReturn(new AsyncChatResultPayload(
                 RUN_ID,
@@ -145,6 +154,44 @@ class ChatHttpShapeBaselineTest {
                 .andReturn());
 
         UpgradeBaseline.assertShapeEqualsToBaseline("http-chat-history", body);
+    }
+
+    @Test
+    void historyMessageKeepsItsShape() throws Exception {
+        // 生产默认走 canonical 派生(application.yml: conversation-history-source=canonical),setUp 里的 10 参构造器
+        // 把它写死成 message-event、到不了 turnToHistoryMessage,所以这个用例用 13 参构造器另建控制器
+        ConversationHistoryDeriver deriver = mock(ConversationHistoryDeriver.class);
+        when(deriver.deriveFull("s-1", 80)).thenReturn(List.of(new ConversationTurn(
+                ConversationTurn.Role.USER,
+                "hi",
+                "run-1",
+                "api",
+                USER_ID,
+                Instant.ofEpochMilli(1_700_000_000_000L),
+                ConversationTurn.Source.CANONICAL
+        )));
+        ChatController controller = new ChatController(
+                mock(ChatService.class),
+                mock(ChatMessageProducer.class),
+                mock(AsyncChatResultStore.class),
+                mock(MessageEventService.class),
+                mock(AiProviderService.class),
+                mock(AgentActionProposalService.class),
+                mock(AgentRunTraceService.class),
+                mock(RunIdentityFactory.class),
+                mock(AuthService.class),
+                mock(RunLifecycleBridge.class),
+                deriver,
+                mock(RunControlService.class),
+                "canonical");
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        String body = body(mvc.perform(get("/api/chat/history").param("sessionKey", "s-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andReturn());
+
+        UpgradeBaseline.assertShapeEqualsToBaseline("http-chat-history-message", body);
     }
 
     private static String body(MvcResult result) throws Exception {

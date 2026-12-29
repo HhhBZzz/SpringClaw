@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -104,7 +105,7 @@ class AsyncChatConsumerRetryIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
 
-        // max-attempts: 3 = 共处理 3 次(间隔 1 秒、2 秒)
+        // 带 timeout 的两条:数到 3 次即通过,守「至少 3 次」;偏多由末尾两条不带 timeout 的守住
         verify(chatService, timeout(20_000).times(3)).chat(any(AcceptedChatCommand.class));
         // 第二条也要 timeout:第 3 次 chat 一登记,不带 timeout 的下一条会抢在第 3 次 markFailed 之前
         verify(store, timeout(20_000).times(3)).markFailed(any(), anyString());
@@ -113,5 +114,9 @@ class AsyncChatConsumerRetryIT {
         Awaitility.await().atMost(20, TimeUnit.SECONDS).untilAsserted(() ->
                 assertThat(amqpAdmin.getQueueInfo(DEAD_LETTER_QUEUE).getMessageCount()).isEqualTo(1));
         assertThat(amqpAdmin.getQueueInfo(REQUEST_QUEUE).getMessageCount()).isZero();
+
+        // 最后两条不带 timeout:消息进了死信队列就不会再被处理,这里核到的是最终次数,偏多、偏少都失败
+        verify(chatService, times(3)).chat(any(AcceptedChatCommand.class));
+        verify(store, times(3)).markFailed(any(), anyString());
     }
 }

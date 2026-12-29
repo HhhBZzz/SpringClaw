@@ -365,6 +365,7 @@ oldStackVectorRecordIsRecordedForUpgrade()            // store.add(一条固定�
 - Modify: `T/com/springclaw/service/ai/ModelAccessTestSupport.java`(Step 1:加一个包内可见的小工具;它和两个测试类同在 `com.springclaw.service.ai` 包)
 - Modify: `T/com/springclaw/service/ai/ModelAccessGuardTest.java`(Step 1:包住 `stallLongerThanReadTimeoutEndsWithError`)
 - 可能修改 Task 1–7 的其它测试(只在查清原因之后)
+- Modify: `scripts/it.sh`(Step 3 补充:一次性 MySQL 的连接数上限 50 → 200)
 
 - [ ] **Step 0:修 `ModelWireBaselineTest.decide()` 的不稳定**——现在是 `withPortPlaceholder(new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage()))`:先简化失败原因,后把端口换成 `<port>`。`ChatResponsePolicyService.simplifyFailureReason`(`M/service/chat/impl/ChatResponsePolicyService.java:202` 起)按子串判 `"503"`、`"502"`、`"504"`、`"429"`,而报错文案里带着本机的临时端口号(49152–65535;按单个端口算约 3%,实际更高——macOS 顺序分配临时端口,落进 504x 一带时一次运行里的两个端口会一起中,Task 7 的 13 次完整运行里翻了 2 次);碰上时 `failure-decisions.json` 里 `connectRefused`、`stall` 两格的 `reason` 被改写成「上游模型服务返回 504，请求超时。」之类——比对模式偶发变红,记录模式会静默写坏基线(Task 7 的一次记录模式运行里实际发生过)。改成先换端口再简化:
   ```java
@@ -376,8 +377,9 @@ oldStackVectorRecordIsRecordedForUpgrade()            // store.add(一条固定�
 
 - [ ] **Step 2:自检一**——把 `M/service/ai/AiProviderRuntimeFactory.java` 的 `resolveApiPaths` 临时改成永远返回 `/v1/chat/completions`,跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: `baseUrlWithVersionSegmentOrTrailingSlashIsNotDuplicated` FAIL;还原后 PASS
 - [ ] **Step 3:全量回归**:`scripts/it.sh mvn -o -B -ntp verify`。Expected: BUILD SUCCESS、0 失败 0 错误;Surefire `Tests run: 1364, Failures: 0, Errors: 0, Skipped: 3`(3 条是 `ModelAccessGuardTest` 里等升级后启用的 `@Disabled`);Failsafe `Tests run: 41, Failures: 0, Errors: 0, Skipped: 2`(跳过的 2 条:`MemoryProviderEvaluationHarnessManualIT` 1 条、`VectorRecallIsolationIT` 的 `quoteInSessionKeyIsHandledWithoutFallback`;以实际为准,逐条列出并写明原因);日志里 `MessageAggregator` 0 行;` ERROR ` 行与主干对得上(主干 9 行,都是负向用例的预期日志或 Reactor Netty 在 macOS 上的告警),新增的每一行写明是哪条用例的预期日志;跑完 `git status` 只列出本任务改动的文件、无残留容器(`docker ps -a --filter name=springclaw-it-`)。数字对不上就查清原因写进交付记录,不要为了对数字改测试
-- [ ] **Step 4:Commit**(`git add` 只加本任务改动的文件;没有改动就不提交):`test(upgrade): 换栈护栏收尾——全量回归通过`
-- [ ] **Step 5:交付记录**——除常规内容(改了什么 / 测试增删 / 没验证到的)外,附 PR-0 正文的素材:新增用例清单(按任务分组,每条一句话说明守的是什么)、每条 `@Disabled` 的原因与计划启用的任务、Task 7 测到的旧栈现状(向量召回的服务端过滤对带「:」「-」的键失效,见设计文档附录 A「现状实测」)、Task 3 记录到的 `failure-decisions.json` 内容、测试增删的逐条说明(设计文档 G4)、集成测试要用 `scripts/it.sh`(需要 Docker)来跑的说明
+  - **补充(2026-12-30,Task 8 实现者上报全量回归失败后更正):先改 `scripts/it.sh`,再跑全量。** 它启动一次性 MySQL 的参数里有 `--max-connections=50`。整套测试里每个起 Spring 上下文的测试类各占一个 10 条连接的池(Hikari 的默认值,项目没改),上下文被 Spring 缓存到 JVM 退出才释放。主干 6 个池已经贴着上限(第 6 个池只拿到 MySQL 给 SUPER 用户的 1 个额外槽位,靠它是最后一个上下文才通过);本计划新增的 `AsyncChatConsumerRetryIT` 是第 7 个,轮到 `SpringToolInvokerIT` 时一条连接都拿不到——`Too many connections`,上下文起不来(`ToolRuntimeAspectInterceptionIT` 与它共用上下文配置,跟着报错)。把那一行改成 `--max-connections=200`(7 个上下文共 70 条,给后续任务留余量),并在它上方加一两行注释写明原因(与脚本头部的注释同一风格)。这是测试环境的参数,不是产品代码;CI 用的是同一个脚本,自动一致
+- [ ] **Step 4:Commit**(`git add` 只加本任务改动的文件——含 `scripts/it.sh`;没有改动就不提交):`test(upgrade): 换栈护栏收尾——全量回归通过`
+- [ ] **Step 5:交付记录**——除常规内容(改了什么 / 测试增删 / 没验证到的)外,附 PR-0 正文的素材:新增用例清单(按任务分组,每条一句话说明守的是什么)、每条 `@Disabled` 的原因与计划启用的任务、Task 7 测到的旧栈现状(向量召回的服务端过滤对带「:」「-」的键失效,见设计文档附录 A「现状实测」)、Task 3 记录到的 `failure-decisions.json` 内容、测试增删的逐条说明(设计文档 G4)、集成测试要用 `scripts/it.sh`(需要 Docker)来跑的说明,以及 `scripts/it.sh` 里 MySQL 连接数上限从 50 调到 200 的改动与原因(Step 3 补充)
 - [ ] **Step 6:全量回归通过后停下来,请用户点头后推送并开 PR-0**(标题「换栈前护栏(不改产品代码)」;正文 = Step 5 的素材)。CI 由应用监控,不自行轮询
 
 ---

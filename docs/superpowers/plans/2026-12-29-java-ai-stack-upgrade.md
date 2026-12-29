@@ -341,10 +341,12 @@ aMessageThatAlwaysFailsIsProcessedThreeTimesThenDeadLettered() {
 recallWithQuoteInSessionKeyReturnsOnlyThatSession()   // recallBySession("feishu:ou_o'neil", "过敏", 5):非空;每条 metadata 的 sessionKey 都等于入参【Review Focus 4】
 recallNeverCrossesUsers()                             // recallByUser("user-o'neil", "过敏", 5):非空;每条 metadata 的 userId 都等于入参【Review Focus 4】
 quoteInSessionKeyIsHandledWithoutFallback()           // 上面两次召回之后 runtimeStatus().vectorFailureCount() == 0
-oldStackVectorRecordIsRecordedForUpgrade()            // store.add(一条固定文档:new Document("baseline-doc", "基线向量记录", metadata)——sessionKey "baseline-session"、channel "api"、userId "baseline-user"、role "assistant"、timestamp 1L;向量由 ConstantEmbeddingModel 现算,这个构造器两栈都有);UpgradeBaseline.assertEqualsToBaseline("redis-vector-record", canonicalJson(Map.of("key", <前缀>baseline-doc, "rdb", Base64 of client.dump(<那个键>))))
+oldStackVectorRecordIsRecordedForUpgrade()            // store.add(一条固定文档:new Document("baseline-doc", "基线向量记录", metadata)——sessionKey "baseline-session"、channel "api"、userId "baseline-user"、role "assistant"、timestamp 1L;向量由 ConstantEmbeddingModel 现算,这个构造器两栈都有);UpgradeBaseline.assertEqualsToBaseline("redis-vector-record", UpgradeBaseline.canonicalJson(Map.of("key", <前缀>baseline-doc, "json", client.jsonGet(<那个键>))))
 ```
 
-- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT -Dspringclaw.baseline.record=true`,Expected: 全过;再不带 `-Dspringclaw.baseline.record=true` 跑一次,Expected: 仍全过(确认 `dump` 出来的字节每次一样;不一样就把基线改成 `HGETALL` 结果的 `canonicalJson`,交付记录里写明)。`quoteInSessionKeyIsHandledWithoutFallback` 若在旧栈上失败而前两条通过:给它加 `@Disabled("旧栈现状:…")` 并写明,Task 18 启用**
+基线记的是这条键的 JSON 内容,不记 `DUMP` 的字节:`RedisVectorStore` 用 `JSON.SET`(根路径)写入,键类型是 JSON(`TYPE` 返回 `ReJSON-RL`),`HGETALL` 对它报 `WRONGTYPE`;`DUMP` 的字节绑着服务器与模块自己的序列化格式,CI 的 Redis 镜像与本机的不是同一个构建。`client.jsonGet(key)` 返回服务端解析后的对象(整数会变成小数,`canonicalJson` 写回整数形式)。这个调用与 Task 18 的 `jsonSetWithEscape` 在 Jedis 6.0.0 与 8.0.2 上签名相同,Task 9 换客户端类型后调用处不用改。
+
+- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT -Dspringclaw.baseline.record=true`,Expected: 全过;再不带 `-Dspringclaw.baseline.record=true` 跑一次,Expected: 仍全过(确认 `jsonGet` 读回的内容每次一样;不一样就停下报告,不要自己加别的过滤)。`quoteInSessionKeyIsHandledWithoutFallback` 若在旧栈上失败而前两条通过:给它加 `@Disabled("旧栈现状:…")` 并写明,Task 18 启用**
 - [ ] **Step 3:Commit** `test(upgrade): 换栈护栏——向量召回隔离与旧格式向量记录`
 
 ### Task 8:PR-0 收尾
@@ -755,7 +757,7 @@ readsEverythingTheNewerStackWrote()     // assumeTrue(!baselineNames("after-upgr
 - Create(只在 Step 2 不通过时):`docs/runbooks/vector-index-rebuild.md`
 
 - [ ] **Step 1:启用 `quoteInSessionKeyIsHandledWithoutFallback`**(Task 7 若给它加了 `@Disabled` 就去掉),跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT`,Expected: 已有用例全过
-- [ ] **Step 2:加 `recordWrittenByOldStackIsRecalled()`**:从 `UpgradeBaseline.baselineResource("", "redis-vector-record")` 取出 `key` 与 `rdb`,`client.restore(key, 0, Base64 解码后的字节)`,再用同一个索引与前缀建 `VectorMemoryService`;断言 `recallBySession("baseline-session", "基线", 5)` 里有 `id` 等于 `baseline-doc` 的文档。跑同一个命令,Expected: PASS(两版的键、字段、建索引语句一致;旧记录里的向量没有归一化,新版本查询前会归一化,余弦距离不受影响)
+- [ ] **Step 2:加 `recordWrittenByOldStackIsRecalled()`**:从 `UpgradeBaseline.baselineResource("", "redis-vector-record")` 用 `UpgradeBaseline.newMapper().readValue(文本, Map.class)` 取出 `key` 与 `json`,`client.jsonSetWithEscape(key, Path2.of("$"), json 那一部分)`,再用同一个索引与前缀建 `VectorMemoryService`;断言 `recallBySession("baseline-session", "基线", 5)` 里有 `id` 等于 `baseline-doc` 的文档。跑同一个命令,Expected: PASS(两版的键、字段、建索引语句一致;旧记录里的向量没有归一化,新版本查询前会归一化,余弦距离不受影响)
 - [ ] **Step 3:不通过时**:按 R7 写重建步骤到 `docs/runbooks/vector-index-rebuild.md`(以代码里实际的写入入口为准;写明重建会产生一次嵌入调用),并告知用户;不擅自重建任何索引
 - [ ] **Step 4:Commit** `test(upgrade): 旧版本写入的向量记录新版本能召回`
 

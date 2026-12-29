@@ -1,5 +1,7 @@
 package com.springclaw.service.ai;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import com.springclaw.config.ai.SpringClawAiProperties;
 import com.springclaw.service.chat.impl.ChatResponsePolicyService;
 import com.springclaw.service.chat.impl.ModelCallExecutor;
@@ -7,6 +9,7 @@ import com.springclaw.service.chat.impl.ModelTransportGuardService;
 import com.springclaw.service.usage.LlmUsageRecordService;
 import com.springclaw.testsupport.ScriptedModelServer;
 import io.micrometer.observation.ObservationRegistry;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.model.tool.ToolCallingManager;
@@ -21,6 +24,7 @@ import reactor.core.publisher.Flux;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -42,6 +46,9 @@ final class ModelAccessTestSupport {
 
     private static final String DEFAULT_ANSWER = "默认回答";
     private static final long PROBE_TIMEOUT_SECONDS = 30;
+
+    /** Spring AI 的 {@code MessageAggregator} 日志器:流式读超时时它在框架内部按 ERROR 打堆栈。 */
+    private static final String MESSAGE_AGGREGATOR_LOGGER = "org.springframework.ai.chat.model.MessageAggregator";
 
     private ModelAccessTestSupport() {
     }
@@ -155,6 +162,24 @@ final class ModelAccessTestSupport {
             throw new IllegalStateException("流在 " + PROBE_TIMEOUT_SECONDS + " 秒内没有结束");
         }
         return new Probe<>(List.copyOf(items), error.get(), completed.get());
+    }
+
+    /**
+     * 在 {@code action} 执行期间把 {@link #MESSAGE_AGGREGATOR_LOGGER} 调到 OFF,结束后(含抛错)恢复原级别。
+     * 故意制造读超时的用例必然让它在框架内部打 3 段堆栈,那不是被测行为;只在这几处临时压掉,不新建全局日志配置。
+     * 日志实现不是 Logback 时照常执行,只是压不住噪音。
+     */
+    static <T> T withoutMessageAggregatorLogs(Callable<T> action) throws Exception {
+        if (!(LoggerFactory.getLogger(MESSAGE_AGGREGATOR_LOGGER) instanceof Logger logger)) {
+            return action.call();
+        }
+        Level previous = logger.getLevel();
+        logger.setLevel(Level.OFF);
+        try {
+            return action.call();
+        } finally {
+            logger.setLevel(previous);
+        }
     }
 
     static ChatClient withAdvisor(ChatClient chatClient, Advisor advisor) {

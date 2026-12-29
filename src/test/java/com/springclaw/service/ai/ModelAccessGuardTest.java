@@ -32,6 +32,7 @@ import static com.springclaw.service.ai.ModelAccessTestSupport.servers;
 import static com.springclaw.service.ai.ModelAccessTestSupport.service;
 import static com.springclaw.service.ai.ModelAccessTestSupport.stream;
 import static com.springclaw.service.ai.ModelAccessTestSupport.withAdvisor;
+import static com.springclaw.service.ai.ModelAccessTestSupport.withoutMessageAggregatorLogs;
 import static com.springclaw.testsupport.ScriptedModelServer.answer;
 import static com.springclaw.testsupport.ScriptedModelServer.answerWithUsage;
 import static com.springclaw.testsupport.ScriptedModelServer.failure;
@@ -119,7 +120,8 @@ class ModelAccessGuardTest {
             AiProviderService service = service(properties(providers.a().baseUrl(), providers.b().baseUrl(), 2));
 
             long startedAt = System.currentTimeMillis();
-            Probe<String> probe = probe(stream(service));
+            // 读超时的堆栈由 Spring AI 的 MessageAggregator 在框架内部打,与被测行为无关,这一段压掉
+            Probe<String> probe = withoutMessageAggregatorLogs(() -> probe(stream(service)));
             long elapsedMillis = System.currentTimeMillis() - startedAt;
 
             assertThat(probe.completed()).isFalse();

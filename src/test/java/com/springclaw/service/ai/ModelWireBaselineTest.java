@@ -32,6 +32,7 @@ import static com.springclaw.service.ai.ModelAccessTestSupport.properties;
 import static com.springclaw.service.ai.ModelAccessTestSupport.servers;
 import static com.springclaw.service.ai.ModelAccessTestSupport.service;
 import static com.springclaw.service.ai.ModelAccessTestSupport.stream;
+import static com.springclaw.service.ai.ModelAccessTestSupport.withoutMessageAggregatorLogs;
 import static com.springclaw.testsupport.ScriptedModelServer.failure;
 import static com.springclaw.testsupport.ScriptedModelServer.streamCut;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -93,8 +94,9 @@ class ModelWireBaselineTest {
     void failureDecisionsTable() throws Exception {
         Map<String, Decision> table = new LinkedHashMap<>();
         table.put("connectRefused", connectRefusedDecision());
-        table.put("stall", streamDecision(ScriptedModelServer.stream(
-                StreamPiece.content("一半"), StreamPiece.contentAfter(5000, "后半"))));
+        // stall 场景的读超时堆栈由 Spring AI 的 MessageAggregator 在框架内部打,与被测行为无关,这一段压掉
+        table.put("stall", withoutMessageAggregatorLogs(() -> streamDecision(ScriptedModelServer.stream(
+                StreamPiece.content("一半"), StreamPiece.contentAfter(5000, "后半")))));
         table.put("http429WithKeyword", callDecision(failure(429,
                 "{\"error\":{\"message\":\"Requests rate limit exceeded\",\"type\":\"rate_limit\"}}")));
         table.put("http429WithoutKeyword", callDecision(failure(429,
@@ -186,8 +188,10 @@ class ModelWireBaselineTest {
                 error == null ? null : error.getClass().getSimpleName(),
                 error != null && guard.isTransportFailure(error),
                 guard.isProviderCoolingDown("primary"),
-                error == null ? null : withPortPlaceholder(
-                        new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage())));
+                // 先换端口再简化:simplifyFailureReason 按子串判 "502"/"503"/"504"/"429",
+                // 随机端口号里碰巧带这些数字时会被误判成上游错误,记进基线就坏了
+                error == null ? null : new ChatResponsePolicyService("").simplifyFailureReason(
+                        withPortPlaceholder(error.getMessage())));
     }
 
     private static String withPortPlaceholder(String reason) {

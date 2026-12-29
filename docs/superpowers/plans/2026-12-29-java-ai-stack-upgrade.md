@@ -94,7 +94,7 @@ public final class ScriptedModelServer implements AutoCloseable {
 ```java
 answersNonStreamingCompletion()          // POST baseUrl()+"/v1/chat/completions" → 200;体含 "content":"你好"、"finish_reason":"stop"、id/object/created/model/usage;requests().get(0).path() 等于 "/v1/chat/completions";headers.get("authorization") 等于 "Bearer k"
 streamsPiecesWithUsageAndDoneMarker()    // 体含 "stream":true 与 "include_usage":true;响应体依次含每片内容、"finish_reason":"stop"、"prompt_tokens":11,以 "data: [DONE]" 收尾
-cutStreamHasNoFinishReasonNorDoneMarker()// 对 streamCut(...) 的流式请求:能读到的响应体含各片内容,不含 "finish_reason" 与 "[DONE]"(读到 EOF 或连接被关都算)
+cutStreamHasNoFinishReasonNorDoneMarker()// 对 streamCut(...) 的流式请求:能读到的响应体含各片内容,不含非 null 的 finish_reason(即不含 "finish_reason":")与 "[DONE]"(读到 EOF 或连接被关都算)
 servesEmbeddingsOnVersionedPath()        // POST baseUrl()+"/v1/embeddings" → 200;体含 "embedding":[0.1,0.2,0.3,0.4]
 recordsRequestsAndRepeatsLastReply()     // 两条应答、发三次请求:第三次拿到第二条应答的内容;requestCount() == 3;stream() 判断正确
 ```

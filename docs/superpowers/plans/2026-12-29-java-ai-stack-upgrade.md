@@ -274,7 +274,7 @@ beanOutputConverterFormat()            // new BeanOutputConverter<>(ProbeRecord.
 - Modify: `T/com/springclaw/controller/ChatControllerSpringBootCanonicalSmokeIT.java`(加一个测试方法)
 - Create(记录模式生成):`TR/upgrade-baseline/{http-chat-send,http-chat-async-accepted,http-chat-async-result,http-chat-history,rest-client-user-agent}.json`
 
-- [ ] **Step 1:写 `ChatHttpShapeBaselineTest`**(standalone MockMvc,写法参照 `T/com/springclaw/service/chat/impl/ChatControllerCanonicalHttpSmokeTest`;`ChatController` 用公开的 10 参构造器,依赖全 mock。独立 MockMvc 不注册拦截器,所以不经过 `AuthService.authenticateToken`;登录用户靠 `RequestUserContextHolder.set(new RequestUserContext("u-1", "USER", <当前时间 + 60 秒>))` 放进去,`@AfterEach` 里 `RequestUserContextHolder.clear()`;请求上下文里有角色码,`resolveRoleByUserId` 不会被调到。打桩:`runIdentityFactory.create()` → `"r-1"`;`chatService.chat(any())` → `new ChatResponse("r-1", "s-1", "固定回答", "m-a", 1L)`;`asyncChatResultStore.find("r-1", "u-1")` → 一个固定的 `AsyncChatResultPayload`。`messageEventService` 不用打桩:mock 的 `countSessionEvents` 默认返回 0、`listSessionEvents` 默认返回空列表,正好是「依赖返回空列表」)
+- [ ] **Step 1:写 `ChatHttpShapeBaselineTest`**(standalone MockMvc,写法参照 `T/com/springclaw/service/chat/impl/ChatControllerCanonicalHttpSmokeTest`;`ChatController` 用公开的 10 参构造器,依赖全 mock。独立 MockMvc 不注册拦截器,所以不经过 `AuthService.authenticateToken`;登录用户靠 `RequestUserContextHolder.set(new RequestUserContext("u-1", "USER", <当前时间 + 60 秒>))` 放进去,`@AfterEach` 里 `RequestUserContextHolder.clear()`;请求上下文里有角色码,`resolveRoleByUserId` 不会被调到。打桩:`runIdentityFactory.create()` → `"r-1"`;`chatService.chat(any(AcceptedChatCommand.class))` → `new ChatResponse("r-1", "s-1", "固定回答", "m-a", 1L)`;`asyncChatResultStore.find("r-1", "u-1")` → 一个固定的 `AsyncChatResultPayload`。`messageEventService` 不用打桩:mock 的 `countSessionEvents` 默认返回 0、`listSessionEvents` 默认返回空列表,正好是「依赖返回空列表」)
 
 ```java
 sendKeepsApiResponseEnvelope()      // POST /api/chat/send {sessionKey:"s-1", message:"hi", channel:"api", responseMode:"agent"} → 200;$.code == 0;UpgradeBaseline.assertShapeEqualsToBaseline("http-chat-send", 体)
@@ -300,25 +300,26 @@ defaultRestClientKeepsItsHttpLibrary()   // RestClient.builder().build().get(uri
 
 **Interfaces:**
 - Consumes:真实 RabbitMQ、Redis、MySQL(`scripts/it.sh` 提供)。
-- Produces:固定「一条总失败的消息共处理 3 次后进死信队列」(R11、D9 的 `max-retries: 2`)。
+- Produces:固定「一条总失败的消息共处理 3 次后进死信队列」(旧栈是 `application.yml` 的 `spring.rabbitmq.listener.simple.retry.max-attempts: 3`;新栈按 D9、R11 写成 `max-retries: 2`,总次数相同)。
 
-- [ ] **Step 1:写 `AsyncChatConsumerRetryIT`**:`@SpringBootTest` 的属性照抄 `ChatControllerSpringBootCanonicalSmokeIT` 的 `@SpringBootTest(properties = …)`;`@AutoConfigureMockMvc`;`@MockitoBean ChatService`、`@MockitoSpyBean AsyncChatResultStore`;`AuthService` 的打桩照抄那个类;另注入 `AmqpAdmin`。等待用 Awaitility(`spring-boot-starter-test` 自带;Task 9 之后若编译不过,说明新 starter 不再带它,就在 `pom.xml` 的测试依赖里显式加 `org.awaitility:awaitility`,版本由 Boot 托管)。
+- [ ] **Step 1:写 `AsyncChatConsumerRetryIT`**:`@SpringBootTest` 的属性照抄 `ChatControllerSpringBootCanonicalSmokeIT` 的 `@SpringBootTest(properties = …)`,再追加四项,把交换机和三条队列换成这个测试专用的名字:`springclaw.rabbitmq.chat-exchange=chat.upgrade-retry.exchange`、`springclaw.rabbitmq.chat-request-queue=chat.upgrade-retry.request`、`springclaw.rabbitmq.chat-response-queue=chat.upgrade-retry.response`、`springclaw.rabbitmq.chat-dead-letter-queue=chat.upgrade-retry.dead`(同一轮 Failsafe 里,前面几个集成测试类的上下文还活着,它们的监听器也订阅着 `chat.request.queue`,会把这个测试发的消息抢走;换了名字,只有本测试上下文的监听器收这条队列,声明、转换器、消费者和重试配置仍然是项目自己的);`@AutoConfigureMockMvc`;替身只有三个:`@MockitoBean ChatServiceImpl chatService`(声明成具体类:主代码里 `TaskExecutionService` 按具体类型 `ChatServiceImpl` 注入,只实现接口 `ChatService` 的替身会让上下文起不来;消费者 `ChatMessageConsumer` 按接口注入,具体类的替身两处都满足)、`@MockitoSpyBean AsyncChatResultStore store`、`@MockitoBean AuthService`(打桩照抄那个类);`ChatMessageProducer`、`RunIdentityFactory`、`ChatMessageConsumer` 用真的(消息要真的发到队列,run 要真的被受理);另注入 `AmqpAdmin`。等待用 Awaitility(`spring-boot-starter-test` 自带;Task 9 之后若编译不过,说明新 starter 不再带它,就在 `pom.xml` 的测试依赖里显式加 `org.awaitility:awaitility`,版本由 Boot 托管)。
 
 ```java
 aMessageThatAlwaysFailsIsProcessedThreeTimesThenDeadLettered() {
-    // when(chatService.chat(any())).thenThrow(new IllegalStateException("boom"));
+    // when(chatService.chat(any(AcceptedChatCommand.class))).thenThrow(new IllegalStateException("boom"));
     // doThrow(new IllegalStateException("store down")).when(store).markFailed(any(), anyString());
     // 经 MockMvc POST /api/chat/async(带 Bearer 头,请求体同 Task 5),$.code == 0
-    verify(chatService, timeout(20_000).times(3)).chat(any());
-    verify(store, times(3)).markFailed(any(), anyString());
-    // Awaitility 至多 20 秒:amqpAdmin.getQueueInfo("chat.dead-letter.queue").getMessageCount() == 1
-    // amqpAdmin.getQueueInfo("chat.request.queue").getMessageCount() == 0
+    verify(chatService, timeout(20_000).times(3)).chat(any(AcceptedChatCommand.class));
+    verify(store, timeout(20_000).times(3)).markFailed(any(), anyString());
+    // 第二条也要 timeout:第 3 次 chat 一登记,不带 timeout 的下一条会抢在第 3 次 markFailed 之前
+    // Awaitility 至多 20 秒:amqpAdmin.getQueueInfo("chat.upgrade-retry.dead").getMessageCount() == 1
+    // amqpAdmin.getQueueInfo("chat.upgrade-retry.request").getMessageCount() == 0
 }
 ```
 
-「处理 3 次」的依据(读代码核实):`consume` 里 `chatService.chat` 抛的错被 catch 住,但 `markFailed` 不在 try 里,它抛出的异常会传出 `consume`;监听器按 `max-retries: 2` 重投两次。重试用尽后因为 `default-requeue-rejected: false`、抛的又不是 `AmqpRejectAndDontRequeueException`,消息经 `x-dead-letter-exchange` 进 `chat.dead-letter.queue`。消费方法被调到,说明监听器仍在用项目自己的 `MessageConverter`(转换失败进不到 `consume`);`requireMatchingAcceptance` 逐字段比对通过,说明消息反序列化无损。不加正向用例:`ChatService` 是 mock,不会把 run 推到 COMPLETED,`markCompleted` 会抛。
+「处理 3 次」的依据(读代码核实):`consume` 里 `chatService.chat` 抛的错被 catch 住,但 `markFailed` 不在 try 里,它抛出的异常会传出 `consume`;监听器在进程内重试,`max-attempts: 3` 就是共处理 3 次(间隔 1 秒、2 秒;新栈的 `max-retries: 2` 总次数相同)。重试用尽后因为 `default-requeue-rejected: false`、抛的又不是 `AmqpRejectAndDontRequeueException`,消息经 `x-dead-letter-exchange` 进 `chat.dead-letter.queue`。消费方法被调到,说明监听器仍在用项目自己的 `MessageConverter`(转换失败进不到 `consume`);`requireMatchingAcceptance` 逐字段比对通过,说明消息反序列化无损。不加正向用例:`ChatService` 是 mock,不会把 run 推到 COMPLETED,`markCompleted` 会抛。
 
-- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=AsyncChatConsumerRetryIT`,Expected: PASS。若监听器实际行为与上面的假设不符(次数不是 3、或不进死信),查清原因写进交付记录;不放宽断言**
+- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=AsyncChatConsumerRetryIT`,连跑 2 次,Expected: 两次都 PASS(这个测试靠时序,跑一次不算数)。若监听器实际行为与上面的假设不符(次数不是 3、或不进死信),查清原因写进交付记录;不放宽断言**
 - [ ] **Step 3:Commit** `test(upgrade): 换栈护栏——异步消息重试到死信队列`
 
 ### Task 7:向量召回隔离护栏

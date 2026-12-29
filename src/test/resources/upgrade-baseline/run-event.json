@@ -1,0 +1,1 @@
+{"causationId":null,"correlationId":"run-1","durationMs":0,"eventId":"<uuid>","eventType":"run.created","paradigm":null,"payload":"{}","payloadSchema":"springclaw.runtime.lifecycle.v1","runId":"run-1","sequence":1,"stage":"lifecycle","status":"CREATED","timestamp":"2026-06-19T00:00:00Z"}

@@ -1,0 +1,1 @@
+{"changedFiles":["src/A.java"],"fencingToken":7,"gitCommitSha":"def5678","noOp":false,"proposalId":"tip-result-1","result":{"bytes":12,"written":true},"resultTruncated":false,"resultType":"java.util.ImmutableCollections$MapN","schema":"springclaw.tool-execution-result.v1","success":true,"toolName":"WorkspaceEditToolPack.workspaceWriteFile"}

@@ -55,6 +55,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -242,6 +243,15 @@ class ChatControllerSpringBootCanonicalSmokeIT {
                 );
         verify(memoryCoordinator).retrieve(any());
         verifyNoInteractions(contextAssembler);
+    }
+
+    /** 换栈护栏:健康检查只报总状态(show-details=never),不带分组;升级后 Boot 的健康探针组默认开启,这里守住响应形状不变。 */
+    @Test
+    void healthEndpointStaysStatusOnly() throws Exception {
+        mockMvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.groups").doesNotExist());
     }
 
     private void seedMemoryFrameSources() {

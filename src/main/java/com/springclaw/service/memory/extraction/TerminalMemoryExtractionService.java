@@ -36,17 +36,13 @@ public class TerminalMemoryExtractionService {
 
     static final String SEMANTIC_EXTRACTION_SCHEMA = "springclaw.semantic-memory-extraction.v1";
     static final String SEMANTIC_JUDGE_SCHEMA = "springclaw.semantic-memory-judge.v1";
-    static final String TERMINAL_REFLECTION_SCHEMA = "springclaw.terminal-reflection.v1";
     static final String SEMANTIC_POLICY_VERSION = "semantic-extraction-v1";
-    static final String REFLECTION_POLICY_VERSION = "terminal-reflection-v1";
     static final String MESSAGE_EVENT_SOURCE_KIND = "MESSAGE_EVENT";
-    static final String RUN_REFLECTION_SOURCE_KIND = "RUN_REFLECTION";
 
     private final MessageEventService messageEventService;
     private final MemoryManagementService memoryManagementService;
     private final SemanticMemoryExtractor extractor;
     private final SemanticMemoryJudge judge;
-    private final TerminalReflectionGenerator reflectionGenerator;
     private final MemoryExtractionPolicy policy;
 
     @Autowired(required = false)
@@ -58,7 +54,6 @@ public class TerminalMemoryExtractionService {
             MemoryManagementService memoryManagementService,
             SemanticMemoryExtractor extractor,
             SemanticMemoryJudge judge,
-            TerminalReflectionGenerator reflectionGenerator,
             ObjectProvider<Clock> clockProvider,
             @Value("${springclaw.memory.semantic-extraction.max-source-events:12}")
             int maxSourceEvents,
@@ -72,7 +67,6 @@ public class TerminalMemoryExtractionService {
                 memoryManagementService,
                 extractor,
                 judge,
-                reflectionGenerator,
                 new MemoryExtractionPolicy(
                         maxSourceEvents,
                         autoActiveImportanceThreshold,
@@ -87,41 +81,35 @@ public class TerminalMemoryExtractionService {
             MemoryManagementService memoryManagementService,
             SemanticMemoryExtractor extractor,
             SemanticMemoryJudge judge,
-            TerminalReflectionGenerator reflectionGenerator,
             MemoryExtractionPolicy policy
     ) {
         this.messageEventService = Objects.requireNonNull(messageEventService, "messageEventService");
         this.memoryManagementService = Objects.requireNonNull(memoryManagementService, "memoryManagementService");
         this.extractor = Objects.requireNonNull(extractor, "extractor");
         this.judge = Objects.requireNonNull(judge, "judge");
-        this.reflectionGenerator = Objects.requireNonNull(reflectionGenerator, "reflectionGenerator");
         this.policy = Objects.requireNonNull(policy, "policy");
     }
 
-    public TerminalMemoryExtractionResult extractTerminalRun(String runId, String userId) {
+    public int extractTerminalRun(String runId, String userId) {
         if (!StringUtils.hasText(runId) || !StringUtils.hasText(userId)) {
-            return TerminalMemoryExtractionResult.empty();
+            return 0;
         }
         TerminalMemoryExtractionContext context = context(runId.trim(), userId.trim());
         if (context.events().isEmpty()) {
-            return TerminalMemoryExtractionResult.empty();
+            return 0;
         }
         int semanticWritten = extractSemantic(context);
         if (semanticWritten > 0) {
-            emitMemoryTimelineEvent(context.runId(), true);
+            emitMemoryExtracted(context.runId());
         }
-        int reflectionWritten = reflectTerminalRun(context);
-        if (reflectionWritten > 0) {
-            emitMemoryTimelineEvent(context.runId(), false);
-        }
-        return new TerminalMemoryExtractionResult(semanticWritten, reflectionWritten);
+        return semanticWritten;
     }
 
     /**
-     * 把记忆抽取/反思作为 observation 事件 emit 进 run timeline。
+     * 把记忆抽取作为 observation 事件 emit 进 run timeline。
      * 在 run 已终态后触发（revision 固定），CAS 安全；emit 失败不影响记忆写入。
      */
-    private void emitMemoryTimelineEvent(String runId, boolean extracted) {
+    private void emitMemoryExtracted(String runId) {
         if (runCoordinatorProvider == null) {
             return;
         }
@@ -130,11 +118,7 @@ public class TerminalMemoryExtractionService {
             return;
         }
         try {
-            if (extracted) {
-                coordinator.memoryExtracted(runId, Instant.now());
-            } else {
-                coordinator.reflected(runId, Instant.now());
-            }
+            coordinator.memoryExtracted(runId, Instant.now());
         } catch (RuntimeException ignored) {
             // emit 失败不影响记忆写入主路径
         }
@@ -243,41 +227,6 @@ public class TerminalMemoryExtractionService {
         return true;
     }
 
-    private int reflectTerminalRun(TerminalMemoryExtractionContext context) {
-        TerminalReflectionResult reflection;
-        try {
-            reflection = reflectionGenerator.reflect(context);
-        } catch (Exception ex) {
-            log.warn("terminal reflection failed, runId={}, reason={}",
-                    context.runId(), ex.getMessage());
-            return 0;
-        }
-        if (!reflectionUsable(context, reflection)) {
-            return 0;
-        }
-        MemoryWriteCommand command = new MemoryWriteCommand(
-                sha256("reflection:" + context.runId()),
-                MemoryType.EPISODIC,
-                MemoryScope.user(context.channel(), context.sessionKey(), context.userId()),
-                reflection.lesson(),
-                reflection.applicability(),
-                context.runId(),
-                sourceEventKeysFromEvidence(reflection.evidenceRefs()),
-                reflection.evidenceRefs(),
-                reflectionTags(reflection),
-                0.7,
-                reflection.confidence(),
-                MemoryStatus.CANDIDATE,
-                policy.clock().instant(),
-                null,
-                RUN_REFLECTION_SOURCE_KIND,
-                context.runId(),
-                REFLECTION_POLICY_VERSION
-        );
-        memoryManagementService.create(command);
-        return 1;
-    }
-
     private boolean allowedSourceEvent(MessageEvent event) {
         if (event == null || !StringUtils.hasText(event.getEventKey())
                 || !StringUtils.hasText(event.getContent())) {
@@ -326,24 +275,6 @@ public class TerminalMemoryExtractionService {
                 && !candidate.sourceEventKeys().isEmpty();
     }
 
-    private boolean reflectionUsable(
-            TerminalMemoryExtractionContext context,
-            TerminalReflectionResult reflection
-    ) {
-        if (reflection == null
-                || !TERMINAL_REFLECTION_SCHEMA.equals(reflection.schema())
-                || !StringUtils.hasText(reflection.lesson())
-                || !score(reflection.confidence())
-                || reflection.evidenceRefs().isEmpty()) {
-            return false;
-        }
-        Set<String> allowed = new HashSet<>(evidenceRefs(
-                context.runId(),
-                context.events().stream().map(MemorySourceEvent::eventKey).toList()
-        ));
-        return allowed.containsAll(reflection.evidenceRefs());
-    }
-
     private static List<String> normalizedEventKeys(List<String> eventKeys) {
         if (eventKeys == null) {
             return List.of();
@@ -377,39 +308,12 @@ public class TerminalMemoryExtractionService {
         return List.copyOf(refs);
     }
 
-    private static List<String> sourceEventKeysFromEvidence(List<String> evidenceRefs) {
-        if (evidenceRefs == null) {
-            return List.of();
-        }
-        return evidenceRefs.stream()
-                .filter(ref -> ref != null && ref.startsWith("event:"))
-                .map(ref -> ref.substring("event:".length()))
-                .filter(StringUtils::hasText)
-                .sorted()
-                .toList();
-    }
-
     private static List<String> semanticTags(SemanticMemoryCandidate candidate) {
         List<String> tags = new ArrayList<>();
         tags.add("semantic-extraction");
         tags.add(upper(candidate.kind()));
         if (StringUtils.hasText(candidate.subject())) {
             tags.add(candidate.subject().trim().toLowerCase(Locale.ROOT));
-        }
-        return tags.stream()
-                .filter(StringUtils::hasText)
-                .distinct()
-                .toList();
-    }
-
-    private static List<String> reflectionTags(TerminalReflectionResult reflection) {
-        List<String> tags = new ArrayList<>();
-        tags.add("terminal-reflection");
-        if (StringUtils.hasText(reflection.outcome())) {
-            tags.add(upper(reflection.outcome()));
-        }
-        if (StringUtils.hasText(reflection.failureMode())) {
-            tags.add("failure-mode");
         }
         return tags.stream()
                 .filter(StringUtils::hasText)

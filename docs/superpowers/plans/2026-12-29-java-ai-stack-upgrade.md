@@ -272,15 +272,16 @@ beanOutputConverterFormat()            // new BeanOutputConverter<>(ProbeRecord.
 - Create: `T/com/springclaw/architecture/ChatHttpShapeBaselineTest.java`
 - Create: `T/com/springclaw/architecture/RestClientTransportBaselineTest.java`
 - Modify: `T/com/springclaw/controller/ChatControllerSpringBootCanonicalSmokeIT.java`(加一个测试方法)
-- Create(记录模式生成):`TR/upgrade-baseline/{http-chat-send,http-chat-async-accepted,http-chat-async-result,http-chat-history,rest-client-user-agent}.json`
+- Create(记录模式生成):`TR/upgrade-baseline/{http-chat-send,http-chat-async-accepted,http-chat-async-result,http-chat-async-result-miss,http-chat-history,http-chat-history-message,rest-client-user-agent}.json`
 
-- [ ] **Step 1:写 `ChatHttpShapeBaselineTest`**(standalone MockMvc,写法参照 `T/com/springclaw/service/chat/impl/ChatControllerCanonicalHttpSmokeTest`;`ChatController` 用公开的 10 参构造器,依赖全 mock。独立 MockMvc 不注册拦截器,所以不经过 `AuthService.authenticateToken`;登录用户靠 `RequestUserContextHolder.set(new RequestUserContext("u-1", "USER", <当前时间 + 60 秒>))` 放进去,`@AfterEach` 里 `RequestUserContextHolder.clear()`;请求上下文里有角色码,`resolveRoleByUserId` 不会被调到。打桩:`runIdentityFactory.create()` → `"r-1"`;`chatService.chat(any(AcceptedChatCommand.class))` → `new ChatResponse("r-1", "s-1", "固定回答", "m-a", 1L)`;`asyncChatResultStore.find("r-1", "u-1")` → 一个固定的 `AsyncChatResultPayload`。`messageEventService` 不用打桩:mock 的 `countSessionEvents` 默认返回 0、`listSessionEvents` 默认返回空列表,正好是「依赖返回空列表」)
+- [ ] **Step 1:写 `ChatHttpShapeBaselineTest`**(standalone MockMvc,写法参照 `T/com/springclaw/service/chat/impl/ChatControllerCanonicalHttpSmokeTest`;`ChatController` 依赖全 mock:send、async、poll 与空列表的 history 用公开的 10 参构造器;非空的 history 用例用公开的 13 参构造器(`conversationHistorySource` 传 `"canonical"`,`ConversationHistoryDeriver` 也是 mock——生产默认走 canonical 路径,10 参构造器把它写死成 `message-event`)。独立 MockMvc 不注册拦截器,所以不经过 `AuthService.authenticateToken`;登录用户靠 `RequestUserContextHolder.set(new RequestUserContext("u-1", "USER", <当前时间 + 60 秒>))` 放进去,`@AfterEach` 里 `RequestUserContextHolder.clear()`;请求上下文里有角色码,`resolveRoleByUserId` 不会被调到。打桩:`runIdentityFactory.create()` → `"r-1"`;`chatService.chat(any(AcceptedChatCommand.class))` → `new ChatResponse("r-1", "s-1", "固定回答", "m-a", 1L)`;`asyncChatResultStore.find("r-1", "u-1")` → 一个固定的 `AsyncChatResultPayload`。`messageEventService` 不用打桩:mock 的 `countSessionEvents` 默认返回 0、`listSessionEvents` 默认返回空列表,正好是「依赖返回空列表」)
 
 ```java
 sendKeepsApiResponseEnvelope()      // POST /api/chat/send {sessionKey:"s-1", message:"hi", channel:"api", responseMode:"agent"} → 200;$.code == 0;UpgradeBaseline.assertShapeEqualsToBaseline("http-chat-send", 体)
 asyncAcceptKeepsItsShape()          // POST /api/chat/async(同上) → $.code == 0、$.data.status == "QUEUED";assertShapeEqualsToBaseline("http-chat-async-accepted", 体)
-asyncPollKeepsHitAndMissShapes()    // GET /api/chat/async/r-1 未命中:$.code == 40404、$.message == "未找到异步结果: r-1";命中(asyncChatResultStore.find("r-1","u-1") 返回固定 payload):assertShapeEqualsToBaseline("http-chat-async-result", 体)
+asyncPollKeepsHitAndMissShapes()    // GET /api/chat/async/r-1 未命中:$.code == 40404、$.message == "未找到异步结果: r-1"、assertShapeEqualsToBaseline("http-chat-async-result-miss", 体)(`data: null` 也在里面);命中(asyncChatResultStore.find("r-1","u-1") 返回固定 payload):assertShapeEqualsToBaseline("http-chat-async-result", 体)
 historyKeepsItsShape()              // GET /api/chat/history?sessionKey=s-1(依赖返回空列表):assertShapeEqualsToBaseline("http-chat-history", 体)
+historyMessageKeepsItsShape()       // GET /api/chat/history?sessionKey=s-1(13 参构造器;conversationHistoryDeriver.deriveFull("s-1", 80) 返回 1 条固定 ConversationTurn:new ConversationTurn(ConversationTurn.Role.USER, "hi", "run-1", "api", "u-1", Instant.ofEpochMilli(1_700_000_000_000L), ConversationTurn.Source.CANONICAL)):200;$.code == 0;assertShapeEqualsToBaseline("http-chat-history-message", 体)
 ```
 
 - [ ] **Step 2:在 `ChatControllerSpringBootCanonicalSmokeIT` 加 `healthEndpointStaysStatusOnly()`**:`GET /actuator/health` → 200、`$.status == "UP"`、`$.groups` 不存在
@@ -290,7 +291,7 @@ historyKeepsItsShape()              // GET /api/chat/history?sessionKey=s-1(依�
 defaultRestClientKeepsItsHttpLibrary()   // RestClient.builder().build().get(uri).retrieve().body(String.class) → assertEqualsToBaseline("rest-client-user-agent", 回显值里 "/" 前的库名——不含版本号,升级后版本会变);另硬断言:回显值以 "ReactorNetty/" 开头
 ```
 
-- [ ] **Step 4:跑 `mvn -o test -Dtest='ChatHttpShapeBaselineTest,RestClientTransportBaselineTest' -Dspringclaw.baseline.record=true`,再跑 `scripts/it.sh mvn -o verify -Dit.test=ChatControllerSpringBootCanonicalSmokeIT`,Expected: 全过,5 个基线文件生成**
+- [ ] **Step 4:跑 `mvn -o test -Dtest='ChatHttpShapeBaselineTest,RestClientTransportBaselineTest' -Dspringclaw.baseline.record=true`,再跑 `scripts/it.sh mvn -o verify -Dit.test=ChatControllerSpringBootCanonicalSmokeIT`,Expected: 全过,7 个基线文件生成**
 - [ ] **Step 5:Commit** `test(upgrade): 换栈护栏——HTTP 形状、健康检查、默认 HTTP 底层实现`
 
 ### Task 6:异步消息重试基线

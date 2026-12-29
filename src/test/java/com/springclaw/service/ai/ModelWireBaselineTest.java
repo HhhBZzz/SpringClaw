@@ -21,6 +21,7 @@ import org.springframework.web.client.RestClient;
 import java.net.ServerSocket;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static com.springclaw.service.ai.ModelAccessTestSupport.API_KEY;
 import static com.springclaw.service.ai.ModelAccessTestSupport.MODEL_A;
@@ -45,6 +46,9 @@ class ModelWireBaselineTest {
 
     /** 失败场景共用的读超时:stall 场景的第二片延迟 5 秒,要超过它才会出错。 */
     private static final int READ_TIMEOUT_SECONDS = 2;
+
+    /** 失败文案里的端口是本次运行随机分配的(ServerSocket(0)、ScriptedModelServer 绑的 127.0.0.1:0),记成占位符,否则两次跑出的基线不同。 */
+    private static final Pattern LOOPBACK_PORT = Pattern.compile("(?<=127\\.0\\.0\\.1:)\\d+");
 
     record ProbeRecord(String name, int count) {
     }
@@ -182,6 +186,11 @@ class ModelWireBaselineTest {
                 error == null ? null : error.getClass().getSimpleName(),
                 error != null && guard.isTransportFailure(error),
                 guard.isProviderCoolingDown("primary"),
-                error == null ? null : new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage()));
+                error == null ? null : withPortPlaceholder(
+                        new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage())));
+    }
+
+    private static String withPortPlaceholder(String reason) {
+        return reason == null ? null : LOOPBACK_PORT.matcher(reason).replaceAll("<port>");
     }
 }

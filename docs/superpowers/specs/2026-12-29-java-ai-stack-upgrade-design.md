@@ -266,7 +266,8 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
     只负责让过滤表达式在语法层合法;RediSearch 那一层的字符转义由 2.1.1 的
     `RedisFilterExpressionConverter` 完成(1.1.2 没有这一步),两层各管一层,不重复。
     2.1.1 对没在 `metadataFields` 里声明的过滤字段直接报错(1.1.2 当作 TAG 处理);
-    项目只按 `sessionKey`、`userId` 过滤,两者都已声明。
+    项目只按 `sessionKey`、`userId` 过滤,两者都已声明。旧栈上的实际后果见附录 A「现状实测」
+    里「向量召回的服务端过滤」一条(2026-12-30 由护栏测试测得)。
 - **D9 配置键。** `spring.ai.model.*: none` 在 2.1.1 里名字不变。
   `spring.ai.openai.chat.options.*` 去掉 `.options` 一段(旧名字暂时仍被识别)。
   - 补充(2026-12-29 对照 4.2.1 的配置元数据与迁移指南核实),以下几条一并改掉:
@@ -588,6 +589,16 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
   风格的取值方法,而 `OpenAiApi.Usage` 是 record(访问器是 `cachedTokens()` 这类),
   真实链路上 `hitTokens` 恒为 null(响应里其实带着 `cached_tokens`)。这是升级前就有的
   产品缺陷,不在本次升级范围内修;升级后能否读到由护栏测试确认。
+- 向量召回的服务端过滤(2026-12-30 由护栏测试 `VectorRecallIsolationIT` 测得,补充 D8):
+  旧栈 1.1.2 的 `RedisFilterExpressionConverter` 把 TAG 过滤值原样拼进查询,不做 RediSearch
+  层的转义。项目实际的键——飞书会话键带「:」、用户 ID 常带「-」——带过滤条件的检索每次都抛
+  `JedisDataException: Syntax error`,被 `VectorMemoryService` 吞掉后退回「不带过滤条件的
+  检索 + 在内存里按元数据过滤」,不计数、不打日志。隔离靠第二道关卡(取回后的逐条比对)
+  守住了,结果不串;代价是每次召回多付一次失败的检索和一次不带过滤的 KNN,而且候选条数
+  先被封顶(`topK`×2,最多 40 条)再筛,按代码推断(未实测)库里记录多时会漏掉本会话的记录。
+  键里只有单引号、不含「:」「-」时旧栈的过滤检索能成功。这是升级前就有的产品缺陷,Part 0
+  不修;2.1.1 的转换器已有 `escapeTagValue` / `escapeTextValue`(读 2.1.1 的 jar 核实),
+  升级后由护栏测试在启用那条 `@Disabled` 的用例时确认。
 - base URL 拼接出的实际请求路径:末尾没有版本段时补 `/v1`;以 `/v3` 这类版本段结尾时
   原样拼接;末尾带 `/` 且以 `/v1` 结尾时会拼出 `/v1/v1/`(接入层在拼接前先去掉末尾的
   `/`,所以配置成这样也不会触发)。

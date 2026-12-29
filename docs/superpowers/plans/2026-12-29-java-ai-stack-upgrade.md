@@ -218,7 +218,7 @@ beanOutputConverterFormat()            // new BeanOutputConverter<>(ProbeRecord.
 
 `ProbeRecord` 是测试里的 `record ProbeRecord(String name, int count) {}`。
 
-`failureDecisionsTable()`:对下表每个场景,用新的 `TwoProviders`、`guard()` 跑一次,记 `{completed, errorType, transportFailure, coolsDown, reason}`。非流式场景用 `call()` 包在 try/catch 里;流式场景用 `probe(stream(...))`。`transportFailure` = `guard.isTransportFailure(error)`;先 `guard.markFailure("primary", error)` 再取 `coolsDown` = `guard.isProviderCoolingDown("primary")`;`reason` = `new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage())`(没有 error 时为 null)。
+`failureDecisionsTable()`:对下表每个场景,用新的 `TwoProviders`、`guard()` 跑一次,记 `{completed, errorType, transportFailure, coolsDown, reason}`。非流式场景用 `call()` 包在 try/catch 里;流式场景用 `probe(stream(...))`。`transportFailure` = `guard.isTransportFailure(error)`;先 `guard.markFailure("primary", error)` 再取 `coolsDown` = `guard.isProviderCoolingDown("primary")`;`reason` = `new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage())`(没有 error 时为 null)。`reason` 里的端口号记成占位符 `<port>`:`connectRefused` 与 `stall` 两行的文案带着 `127.0.0.1:<随机端口>`(端口来自 `ServerSocket(0)` 与 `ScriptedModelServer` 绑的 `127.0.0.1:0`),旧栈原样透传,不占位的话同一份代码两次跑出的基线不同。只替换端口号,主机、路径与其余文案原样保留;只对 `reason` 这一列做。
 
 | 键 | a 的应答 | 方式 |
 |---|---|---|
@@ -231,7 +231,7 @@ beanOutputConverterFormat()            // new BeanOutputConverter<>(ProbeRecord.
 | `nonJson200` | `failure(200, "not json at all")` | call |
 | `streamCut` | `streamCut(content("前半"), content("后半"))` | stream |
 
-- [ ] **Step 2:跑 `mvn -o test -Dtest=ModelWireBaselineTest -Dspringclaw.baseline.record=true`,Expected: 全过,4 个基线文件生成;打开 `failure-decisions.json` 确认内容与设计文档附录 A「现状实测」一致(不一致就以实测为准,在交付记录里写明)**
+- [ ] **Step 2:跑 `mvn -o test -Dtest=ModelWireBaselineTest -Dspringclaw.baseline.record=true`,Expected: 全过,4 个基线文件生成;打开 `failure-decisions.json` 确认内容与设计文档附录 A「现状实测」一致(不一致就以实测为准,在交付记录里写明);去掉 `-Dspringclaw.baseline.record=true` 再跑两次,Expected: 都是 5 过、0 失败,基线文件没有变化(同一份代码三次结果相同;不同就停下报告,不要自己加别的过滤)**
 - [ ] **Step 3:改坏 `TR/upgrade-baseline/chat-request-body.json` 里任一值,跑 `mvn -o test -Dtest=ModelWireBaselineTest`,Expected: FAIL;还原后再跑,Expected: PASS**
 - [ ] **Step 4:Commit** `test(upgrade): 换栈护栏——基线工具与模型请求线格式基线`
 
@@ -600,17 +600,17 @@ plainRuntimeErrorIsNotTransportFailure()        // new IllegalStateException("x"
 - [ ] **Step 3:跑 `mvn -o test -Dtest='ModelAccessGuardTest,ModelTransportGuardServiceTest'`,Expected: `ModelTransportGuardServiceTest` 全过;`ModelAccessGuardTest` 除 `semanticRecallRunsOncePerRequestEvenWithToolCalls`(Task 13)外全过——`nonJsonSuccessResponseMustSwitch`、`rateLimitWithoutKeywordsMustSwitch`、`gatewayErrorSwitchesToNextProvider`、`stallLongerThanReadTimeoutEndsWithError` 都在内**
 - [ ] **Step 4:改 `simplifyFailureReason`,在 `ChatResponsePolicyServiceTest` 补 `timeoutVariantsMapToTimeoutText()`(现有文案规则不用改也能用:SDK 的报错文案固定是「<状态码>: <上游 message>」,所以 `429`、`503` 规则照旧匹配,新增的 `401`/`403` 规则也按状态码匹配。入参 → 期望:`"timeout"`、`"Stream failed (SocketTimeoutException: timeout)"`、`"Request failed (SocketTimeoutException: timeout)"`、`"connect timed out"` → 超时;`"Request failed (ConnectException: Failed to connect to /127.0.0.1:5)"`、`"Failed to connect to /127.0.0.1:5"` → 连接不上;`"Error reading response"`、`"Error reading response (JsonParseException: Unrecognized token 'not')"` → 无法解析;`"401: invalid api key"`、`"403: forbidden"` → 密钥文案)**
 - [ ] **Step 5:自检**——把 `isTransportFailure` 临时退回只看文案:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,`rateLimitWithoutKeywordsMustSwitch`、`gatewayErrorSwitchesToNextProvider` 与 `nonJsonSuccessResponseMustSwitch` 必须失败(`nonJsonSuccessResponseMustSwitch` 平时靠第 2 条里的 `IOException` 类型判断通过,它的文案「Error reading response」里没有任何关键词);还原
-- [ ] **Step 6:失败决策基线**:先把 `TR/upgrade-baseline/failure-decisions.json` 另存到 `/tmp/sc-upgrade/failure-decisions.old.json`;跑 `mvn -o test -Dtest=ModelWireBaselineTest -Dspringclaw.baseline.record=true`;新旧两份逐格对比。`errorType` 每行都会变(异常换了类型),不算。其余只允许下表「与旧基线不同的格子」一列里的变化,出现表外的变化就查清原因再继续:
+- [ ] **Step 6:失败决策基线**:先把 `TR/upgrade-baseline/failure-decisions.json` 另存到 `/tmp/sc-upgrade/failure-decisions.old.json`;跑 `mvn -o test -Dtest=ModelWireBaselineTest -Dspringclaw.baseline.record=true`;新旧两份逐格对比(`reason` 里的端口号在旧基线里是占位符 `<port>`,见 Task 3)。`errorType` 每行都会变(异常换了类型),不算。其余只允许下表「与旧基线不同的格子」一列里的变化,出现表外的变化就查清原因再继续:
 
 | 键 | 升级后应有 | 允许与旧基线不同的格子 |
 |---|---|---|
-| `connectRefused` | transportFailure true、coolsDown true、reason「连接不上上游模型服务。」 | coolsDown、reason(旧栈把它伪装成读超时,所以不冷却;新栈报的是真实的连接失败) |
+| `connectRefused` | transportFailure true、coolsDown true、reason「连接不上上游模型服务。」 | reason(旧栈是 `I/O error on POST request for "http://127.0.0.1:<port>/v1/chat/completions": Connection refused`;transportFailure 与 coolsDown 旧栈就是 true,不应当变) |
 | `stall` | completed false、transportFailure true、coolsDown false、reason 超时文案 | transportFailure;reason 若也变了,只能是变成超时文案 |
 | `http429WithKeyword` | transportFailure true、coolsDown true、reason 限流文案 | 无 |
 | `http429WithoutKeyword` | transportFailure true、coolsDown true、reason 限流文案 | transportFailure、coolsDown |
 | `http503` | transportFailure true、coolsDown true | 无 |
 | `http401` | transportFailure false、coolsDown false、reason 密钥文案 | reason |
-| `nonJson200` | completed false、transportFailure true、coolsDown true、reason「上游模型服务返回了无法解析的内容。」 | reason(旧栈是 Jackson 原始报错原文透传) |
+| `nonJson200` | completed false、transportFailure true、coolsDown true、reason「上游模型服务返回了无法解析的内容。」 | reason(旧栈原样透传的是 RestClient 外层异常的文案 `Error while extracting response for type […OpenAiApi$ChatCompletion] and content type [application/json]`;Jackson 的报错在 cause 里,没有进 reason) |
 | `streamCut` | completed false、transportFailure true、coolsDown false、reason「上游模型服务连接中断。」 | completed、transportFailure、reason |
 
   变化了的格子写进交付记录与 PR 描述(都是失败识别的修正,不是回归)。再跑比对模式 `mvn -o test -Dtest=ModelWireBaselineTest`,Expected: PASS

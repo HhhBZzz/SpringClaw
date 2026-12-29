@@ -16,6 +16,7 @@ import com.springclaw.tool.runtime.ToolExecutionContext;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,11 +24,13 @@ import java.util.Map;
  * 持久化 JSON 形状基线的固定输入与期望值。只放数据:不 import Jackson 与 Spring AI 的类型,
  * Task 17 的互读测试把它原样拷到旧代码里用。
  *
- * <p>占位符规则——随时间或随机变化的值在记基线之前换成固定占位符,读回比对时按同一规则处理:
+ * <p>占位规则——随时间或随机变化的值在记基线之前换成固定占位符,但只替换同类型的值:
+ * 原值的类型与占位符不同就原样保留(那样比对会失败,占位符不会把「数字变成字符串」这类变化盖掉)。
  * <ul>
- *   <li>{@link #NOW_PLACEHOLDER}:{@code async-chat-result} 的 {@code completedAt}
- *       ({@code AsyncChatResultStore.markCompleted} 取的是当前时间);</li>
- *   <li>{@link #UUID_PLACEHOLDER}:{@code run-event} 的 {@code eventId}
+ *   <li>{@link #COMPLETED_AT_PLACEHOLDER}(数字):{@code async-chat-result} 的 {@code completedAt}
+ *       ({@code AsyncChatResultStore.markCompleted} 取的是当前时间;读回来是 {@code Long},
+ *       所以占位符必须是数字,基线文件的内容才能被生产读路径原样读回);</li>
+ *   <li>{@link #EVENT_ID_PLACEHOLDER}(文本):{@code run-event} 的 {@code eventId}
  *       ({@code MySqlRunLifecycleStore} 给每条事件现生成随机 ID)。</li>
  * </ul>
  * 被占位的字段不出现在期望值里。
@@ -37,8 +40,8 @@ import java.util.Map;
  */
 final class PersistedJsonFixtures {
 
-    static final String NOW_PLACEHOLDER = "<now>";
-    static final String UUID_PLACEHOLDER = "<uuid>";
+    static final long COMPLETED_AT_PLACEHOLDER = 0L;
+    static final String EVENT_ID_PLACEHOLDER = "<uuid>";
 
     /** 字段故意不按字母序:Jackson 3 默认按字母序输出属性,同一个入参的 JSON 与哈希都会跟着变。 */
     record ProbeArgs(String zeta, int alpha) {
@@ -130,7 +133,7 @@ final class PersistedJsonFixtures {
                 "answer", "model");
     }
 
-    /** {@code markCompleted} 在 canonical run 为 COMPLETED/DEGRADED 时写出的载荷;{@code completedAt} 被 {@link #NOW_PLACEHOLDER} 占位。 */
+    /** {@code markCompleted} 在 canonical run 为 COMPLETED/DEGRADED 时写出的载荷;{@code completedAt} 被 {@link #COMPLETED_AT_PLACEHOLDER} 占位。 */
     static Map<String, Object> asyncChatResultExpected() {
         return Map.of(
                 "requestId", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -197,7 +200,7 @@ final class PersistedJsonFixtures {
         );
     }
 
-    /** 刚被接受时的事件;{@code eventId} 被 {@link #UUID_PLACEHOLDER} 占位。 */
+    /** 刚被接受时的事件;{@code eventId} 被 {@link #EVENT_ID_PLACEHOLDER} 占位。 */
     static Map<String, Object> runEventExpected() {
         return Map.ofEntries(
                 Map.entry("runId", RUN_ID),
@@ -237,8 +240,12 @@ final class PersistedJsonFixtures {
                 "abc1234", null, null, List.of(),
                 null, null,
                 at, at, at.plusMinutes(15));
+        // resultType 记的是入参的类名:用 LinkedHashMap,不把 JDK 内部类名(Map.of 是 ImmutableCollections$MapN)记进基线
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("written", true);
+        result.put("bytes", 12);
         return new WorkspaceToolResultInput(
-                proposal, Map.of("written", true, "bytes", 12),
+                proposal, result,
                 7L, "def5678", List.of("src/A.java"), false);
     }
 

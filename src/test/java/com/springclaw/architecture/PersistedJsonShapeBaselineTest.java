@@ -153,7 +153,7 @@ class PersistedJsonShapeBaselineTest {
         verify(bucket).set(json.capture(), eq(24L), eq(TimeUnit.HOURS));
         assertReadableAs(json.getValue(), PersistedJsonFixtures.asyncChatResultExpected());
         UpgradeBaseline.assertEqualsToBaseline("async-chat-result", UpgradeBaseline.canonicalJson(
-                withPlaceholder(json.getValue(), "completedAt", PersistedJsonFixtures.NOW_PLACEHOLDER)));
+                withNumberPlaceholder(json.getValue(), "completedAt", PersistedJsonFixtures.COMPLETED_AT_PLACEHOLDER)));
     }
 
     @Test
@@ -175,7 +175,7 @@ class PersistedJsonShapeBaselineTest {
         assertReadableAs(eventJson, PersistedJsonFixtures.runEventExpected());
         UpgradeBaseline.assertEqualsToBaseline("run-state", UpgradeBaseline.canonicalJson(stateJson));
         UpgradeBaseline.assertEqualsToBaseline("run-event", UpgradeBaseline.canonicalJson(
-                withPlaceholder(eventJson, "eventId", PersistedJsonFixtures.UUID_PLACEHOLDER)));
+                withTextPlaceholder(eventJson, "eventId", PersistedJsonFixtures.EVENT_ID_PLACEHOLDER)));
     }
 
     @Test
@@ -246,10 +246,23 @@ class PersistedJsonShapeBaselineTest {
         }
     }
 
-    /** 把随运行变化的字段换成固定占位符,其余内容原样保留。 */
-    private static String withPlaceholder(String json, String field, String placeholder) {
+    /**
+     * 把随运行变化的数字字段换成固定占位数字。只替换同类型的值:原值不是数字(例如新栈把它写成了字符串)就原样保留,
+     * 让比对失败——占位符不能把「数字变成字符串」这类变化盖掉。下面 {@link #withTextPlaceholder} 同理。
+     */
+    private static String withNumberPlaceholder(String json, String field, long placeholder) {
         ObjectNode node = (ObjectNode) readTree(json);
-        node.put(field, placeholder);
+        if (node.path(field).isNumber()) {
+            node.put(field, placeholder);
+        }
+        return node.toString();
+    }
+
+    private static String withTextPlaceholder(String json, String field, String placeholder) {
+        ObjectNode node = (ObjectNode) readTree(json);
+        if (node.path(field).isTextual()) {
+            node.put(field, placeholder);
+        }
         return node.toString();
     }
 

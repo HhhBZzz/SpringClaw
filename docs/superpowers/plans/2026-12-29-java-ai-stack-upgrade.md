@@ -144,7 +144,7 @@ final class ModelAccessTestSupport {
 ```
 
 `properties(...)`:primary(密钥 `API_KEY`、地址 a、`model` = `models` = `["m-a"]`)、qwen(密钥 `API_KEY`、地址 b、`model` = `models` = `["m-b"]`)、其余三个 `enabled=false`;`setActiveProvider("primary")`、`setRequestTimeoutSeconds(timeoutSeconds)`。primary 只给一个模型,失败后才会切到 qwen。
-`service(...)` 旧栈写法照抄 `T/com/springclaw/service/ai/AiProviderServiceTest.newService`(第 322–344 行:`ObservationRegistry.NOOP`、`StaticListableBeanFactory` 提供 `RestClient.Builder` 与 `WebClient.Builder`、`RetryTemplate.builder().maxAttempts(1).build()`、`mock(ToolCallingManager.class)`、最后一个参数是 `key -> ""`——不读环境变量里的密钥);`AiProviderStateService` 的打桩也照抄那个方法(`resolvePreferredProvider("primary")` 返回 `"primary"`、`resolvePreferredModel(anyString(), anyString())` 返回第二个入参、`switchMode()` 返回 `"runtime-memory"`)。
+`service(...)` 旧栈写法照抄 `T/com/springclaw/service/ai/AiProviderServiceTest.newService`(第 322–344 行:`ObservationRegistry.NOOP`、`StaticListableBeanFactory` 提供 `RestClient.Builder` 与 `WebClient.Builder`、`RetryTemplate.builder().maxAttempts(1).build()`、最后一个参数是 `key -> ""`——不读环境变量里的密钥),只有工具管理器不照抄:传 `ToolCallingManager.builder().build()`(不能传 `mock(ToolCallingManager.class)`:旧栈的工具循环在 `OpenAiChatModel` 内部,用的是传给它的这个管理器,mock 会让工具调用空指针;生产里是 `AiProviderRuntime` 传入的、由 `ToolCallingAutoConfiguration` 提供的同款管理器);`AiProviderStateService` 的打桩也照抄那个方法(`resolvePreferredProvider("primary")` 返回 `"primary"`、`resolvePreferredModel(anyString(), anyString())` 返回第二个入参、`switchMode()` 返回 `"runtime-memory"`)。
 `executor(...)` = `new ModelCallExecutor(service, guard, mock(LlmUsageRecordService.class), 2, 0)`。
 
 - [ ] **Step 1:写 `ModelAccessGuardTest`**(每个测试用新的 `TwoProviders`、新的 guard,互不串冷却状态)
@@ -159,21 +159,23 @@ stallLongerThanReadTimeoutEndsWithError()                 // 超时 2 秒;stream
 connectionRefusedIsTransportFailure()                     // 端口取自 ServerSocket(0) 后关掉;call 抛错;guard.isTransportFailure(抛出的) == true(不断言耗时)
 providerErrorSwitchesToNextProvider()                     // a.reset(failure(429, "{\"error\":{\"message\":\"Requests rate limit exceeded\",\"type\":\"rate_limit\"}}"));executor.execute(active, "test", true, c -> c.chatClient().prompt().user("你好").call().content()) → value == "默认回答"、result.client().providerId() == "qwen"、a.requestCount() == 1
 gatewayErrorSwitchesToNextProvider()                      // 同上,应答 failure(503, "{\"error\":{\"message\":\"upstream unavailable\"}}")
-unauthorizedErrorDoesNotSwitchAndDoesNotCool()            // a 应答 failure(401, "{\"error\":{\"message\":\"bad key\"}}"):call 抛错;a.requestCount() == 1、b.requestCount() == 0;guard.isModelCoolingDown("primary", MODEL_A) 与 isProviderCoolingDown("primary") 都是 false
-nonJsonSuccessResponseMustSwitch()                        // a 应答 failure(200, "not json at all")【Review Focus 3】→ 切到 qwen;a.requestCount() == 1;guard.isProviderCoolingDown("primary") == true
+unauthorizedErrorDoesNotSwitchAndDoesNotCool()            // a 应答 failure(401, "{\"error\":{\"message\":\"bad key\"}}"):executor.execute(active, "test", true, ASK) 抛错;a.requestCount() == 1、b.requestCount() == 0;guard.isModelCoolingDown("primary", MODEL_A) 与 isProviderCoolingDown("primary") 都是 false(要经执行器调用:直接 call 的话 guard 根本没被用到,这两个断言恒真)
+nonJsonSuccessResponseMustSwitch()                        // a 应答 failure(200, "not json at all")【Review Focus 3】→ 切到 qwen;a.requestCount() == 1;guard.isModelCoolingDown("primary", MODEL_A) == true、guard.isProviderCoolingDown("primary") == false(旧栈现状:切换成功后执行器直接返回,不调 markProviderFailure,只冷却出错的模型)
 reasoningContentIsNotSentBack()                           // a.reset(toolCallWithReasoning("call-1","echo","{\"text\":\"hi\"}","思考内容不得回传"), answer("hi"));带 .tools(new EchoTool()) 调用 → 结果 "hi";a.requests().get(1).body() 不含 "reasoning_content" 与 "思考内容不得回传"
-semanticRecallRunsOncePerRequestEvenWithToolCalls()       // a.reset(toolCall("call-1","echo","{\"text\":\"hi\"}"), answer("hi"));mock MemoryService:recallBySession(eq("s-1"), anyString(), anyInt()) 返回一条 Document;advisor = new SemanticMemoryAdvisor(memoryService, 8, 400);withAdvisor(active.chatClient(), advisor) 后带 .toolContext(Map.of("chat_memory_conversation_id","s-1","springclaw.user_id","u-1")) 与 .tools(new EchoTool()) 调用 → verify(memoryService, times(1)).recallBySession(eq("s-1"), anyString(), anyInt())
-cachedPromptTokensAreReported()                           // a.reset(answerWithUsage("ok", new Usage(11, 7, 5)));ChatResponse r = …call().chatResponse();TokenCacheUsageExtractor.extract(r.getMetadata().getUsage().getPromptTokens(), r.getMetadata().getUsage()).hitTokens() == 5
+semanticRecallRunsOncePerRequestEvenWithToolCalls()       // a.reset(toolCall("call-1","echo","{\"text\":\"hi\"}"), answer("hi"));mock MemoryService:recallBySession(eq("s-1"), anyString(), anyInt()) 返回一条 Document;advisor = new SemanticMemoryAdvisor(memoryService, 8, 400);withAdvisor(active.chatClient(), advisor) 后带 .advisors(spec -> spec.params(Map.of("chat_memory_conversation_id","s-1","springclaw.user_id","u-1"))) 与 .tools(new EchoTool()) 调用 → 结果 "hi";verify(memoryService, times(1)).recallBySession(eq("s-1"), anyString(), anyInt())。会话 ID 走 advisor 参数,与生产代码 `ConversationAdvisorSupport.apply` 同一接法(旧栈上 `.toolContext(...)` 进不了 advisor 的 `request.context()`)
 ```
 
-`@Disabled` 的两条(注解里写明「旧栈现状:见设计文档附录 A「现状实测」;升级后在 Task 10/11 启用」):
+`@Disabled` 的三条(注解里写明「旧栈现状:见设计文档附录 A「现状实测」;升级后在 Task 10/11 启用」;第三条的现状附录 A 里原先没登记,已补):
 
 ```java
 streamCutMidStreamMustFail()          // 【Review Focus 1】a.reset(streamCut(content("前半"), content("后半")));probe(stream(active)) → completed == false、error != null、guard.isTransportFailure(error) == true、error.getMessage() 含 "premature end of stream"
 rateLimitWithoutKeywordsMustSwitch()  // 【Review Focus 2】a 应答 failure(429, "{\"error\":{\"code\":\"RATE_LIMITED\",\"msg\":\"slow down\"}}") → 切到 qwen;a.requestCount() == 1
+cachedPromptTokensAreReported()       // a.reset(answerWithUsage("ok", new Usage(11, 7, 5)));ChatResponse r = …call().chatResponse();TokenCacheUsageExtractor.extract(r.getMetadata().getUsage().getPromptTokens(), r.getMetadata().getUsage()).hitTokens() == 5
 ```
 
-- [ ] **Step 2:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: 12 过、2 跳过;哪条在旧栈上不过,先查清原因再决定是改断言还是标 `@Disabled` 并写明现状**
+`ASK`(测试类里的常量,`ModelCallExecutor.ModelOperation<String>`)= `client -> client.chatClient().prompt().user("你好").call().content()`;`active` = `service.activeClient()`。
+
+- [ ] **Step 2:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: 11 过、3 跳过(上面三条 `@Disabled`);哪条在旧栈上不过,先查清原因再决定是改断言还是标 `@Disabled` 并写明现状**
 - [ ] **Step 3:Commit** `test(upgrade): 换栈护栏——模型接入层行为`
 
 ### Task 3:基线工具与模型请求线格式基线
@@ -194,13 +196,13 @@ public final class UpgradeBaseline {
     public static String shapeJson(String json);            // 只留结构:对象→各键的形状,数组→首元素的形状(空数组→[]),字符串→"string",数字→"number",布尔→"boolean",null→null
     public static String baselineResource(String directory, String name);   // 读 TR/upgrade-baseline/<directory>/<name>.json;directory 为空串表示根目录
     public static List<String> baselineNames(String directory);              // 该子目录下全部 .json 的基线名;目录不存在返回空列表
-    public static ObjectMapper newMapper();                                   // 与注入到生产代码的 mapper 配置一致:旧栈 Jackson2ObjectMapperBuilder.json().build(),Task 9 换成 JsonMapper.builder().build()
+    public static ObjectMapper newMapper();                                   // 与注入到生产代码的 mapper 开关一致:旧栈正文见下,Task 9 换成新栈里与 Boot 4.2.1 注入的 JsonMapper 开关一致的写法(在 Task 9 实测确定)
     public static void assertEqualsToBaseline(String name, String actual);          // 记录模式:写进当前子目录并通过;比对模式:从当前子目录读,缺文件或不同则失败并打印两边
     public static void assertShapeEqualsToBaseline(String name, String json);       // 对 shapeJson(json) 做同样的事
 }
 ```
 
-`newMapper()` 旧栈正文是 `Jackson2ObjectMapperBuilder.json().build()`:项目没有自己的 Jackson 配置(`src/main` 下没有 `ObjectMapper` bean、没有 builder customizer,`application.yml` 里没有 `spring.jackson.*`),Boot 注入给生产代码的就是这个 mapper——已注册 `JavaTimeModule`,`Instant` 写成 ISO-8601 字符串,读的时候容忍未知键。裸的 `new ObjectMapper()` 不行:读不了 `Instant` 字符串,还会把时间写成数字,和线上存的对不上。Task 4 的测试把它传给注入 mapper 的生产入口,并用它读回。
+`newMapper()` 旧栈正文是 `Jackson2ObjectMapperBuilder.json().featuresToDisable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, SerializationFeature.WRITE_DURATIONS_AS_TIMESTAMPS).build()`。项目没有自己的 Jackson 配置(`src/main` 下没有 `ObjectMapper` bean、没有 builder customizer,`application.yml` 里没有 `spring.jackson.*`),生产代码从 Spring 拿到的 mapper 是 Boot 的 `JacksonAutoConfiguration` 建的。它不等于裸的 `Jackson2ObjectMapperBuilder.json().build()`:Boot 多关了上面两个开关,把 `Instant`、`Duration` 写成 ISO-8601 字符串,裸构建器写成数字、`LocalDateTime` 写成数组(2026-12-29 用一次性探针对比过开关与样本输出:上面这行与 Boot 注入的 mapper 开关全同、样本输出逐字相同)。这个 mapper 已注册 `JavaTimeModule`,读的时候容忍未知键。裸的 `new ObjectMapper()` 不行:读不了 `Instant` 字符串,还会把时间写成数字,和线上存的对不上。Task 4 的测试把它传给注入 mapper 的生产入口,并用它读回。
 
 这个类里只有 `newMapper()` 的正文在 Task 9 随升级更换,其余升级前后原样编译,所以遍历 `JsonNode` 只用两版 Jackson(2.19.2 与 3.1.9)都有的方法:`isObject()`、`isArray()`、`isValueNode()`、`isNumber()`、`isTextual()`、`isBoolean()`、`isNull()`、`size()`、`get(int)`、`textValue()`、`booleanValue()`、`decimalValue()`、`properties()`(两版都返回 `Set<Map.Entry<String, JsonNode>>`)、`values()`(2.19.2 返回 `Iterator`、3.1.9 返回 `Collection`,只用增强 `for` 遍历,不声明它的类型)。不许用 `fields()`、`fieldNames()`、`elements()`(3.x 已删),也不许用 `propertyNames()`、`isString()`、`asString()`、`stringValue()`(2.19.2 没有)。
 
@@ -444,7 +446,7 @@ public VectorStore openClawRedisVectorStore(EmbeddingModel embeddingModel, Redis
   - 两个契约测试:`new ObjectMapper()`。
   - `TokenCacheUsageExtractor:145`:`catch (JsonProcessingException | RuntimeException ex)` → `catch (RuntimeException ex)`。
   - 其余 `catch (JsonProcessingException` → `catch (JacksonException`。
-  - `UpgradeBaseline`:换 Jackson import,`newMapper()` 的正文换成 `JsonMapper.builder().build()`(删 `Jackson2ObjectMapperBuilder` 的 import);其余方法不动(Task 3 已限定只用两版都有的方法)。
+  - `UpgradeBaseline`:换 Jackson import,`newMapper()` 的正文换成新栈里与 Boot 4.2.1 注入的 `JsonMapper` 开关一致的那种构建写法(删 `Jackson2ObjectMapperBuilder` 的 import);其余方法不动(Task 3 已限定只用两版都有的方法)。新写法不能想当然:旧栈这里按「裸构建器就是 Boot 注入的 mapper」写过一次,实测差两个开关。升级后先用一次性小程序把候选写法与容器里注入的 `JsonMapper` 逐个开关、逐类样本对比(全部相同才可用),把结论写进交付记录。
   - 完成后检索:`grep -rn "com.fasterxml.jackson\." src --include='*.java'` 只剩 `com.fasterxml.jackson.annotation`。
 - [ ] **Step 3:Boot 包名**:`SystemHealthToolPack:5` → `org.springframework.boot.health.actuate.endpoint.HealthEndpoint`;`EmbeddingConfig:15` → `org.springframework.boot.data.redis.autoconfigure.DataRedisProperties`;测试里 `AutoConfigureMockMvc` → `org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc`。
 - [ ] **Step 4:模型接入层重写**
@@ -529,7 +531,7 @@ final class GuardedChatModel implements ChatModel {          // 包内可见
 1. 上游每个 `ChatResponse` 里只要有任意一代的 `getMetadata().getFinishReason()` 非空,就记「已收到结束原因」(2.1.1 的结束原因在 `ChatGenerationMetadata` 上,不在 `ChatResponseMetadata` 上)。上游正常结束而没记到,就以 `ModelStreamTruncatedException` 结束(已经发出去的片不收回)。
 2. 错误是 `OpenAIIoException` 或 `OpenAIInvalidDataException` 且有 cause 时,换成 `ModelCallException(原信息 + " (" + 最底层 cause 的简单类名 + ": " + 最底层 cause 的信息 + ")", 原错误)`;其它错误原样传出。原因:调用方(各引擎的 `doOnError`、`simplifyFailureReason`)只拿 `ex.getMessage()`,而 SDK 给的信息分不清是超时还是连不上——同步请求的连接失败与等响应头时读超时是「Request failed」,流式失败是「Stream failed」,响应体读不出来是「Error reading response」;真正的原因挂在 `cause` 上。
 
-- [ ] **Step 1:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: 路径、长流、停顿、连接被拒、429 带关键词、401、思考内容、缓存 token、200 非 JSON 这几条转绿;`gatewayErrorSwitchesToNextProvider`、`semanticRecallRunsOncePerRequestEvenWithToolCalls` 仍失败(第一条归 Task 11,第二条归 Task 13,本任务不修)。503 那条这时不转绿是预期之内:新 SDK 的报错文案是「503: upstream unavailable」,旧文案规则要的是 `http 503` 或 `service unavailable`,对不上;`TransientAiException` 也已删,要等 Task 11 按异常类型判断。200 非 JSON 那条转绿靠的是旧 `isTransportFailure` 里的 `IOException` 判断:`OpenAIInvalidDataException` 的 cause 是 Jackson 的 `JsonParseException`,它继承 `IOException`。把 `streamCutMidStreamMustFail` 的 `@Disabled` 去掉后它 FAIL(`completed` 是 true)**
+- [ ] **Step 1:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: 路径、长流、停顿、连接被拒、429 带关键词、401、思考内容、缓存 token、200 非 JSON 这几条转绿;`gatewayErrorSwitchesToNextProvider`、`semanticRecallRunsOncePerRequestEvenWithToolCalls` 仍失败(第一条归 Task 11,第二条归 Task 13,本任务不修)。503 那条这时不转绿是预期之内:新 SDK 的报错文案是「503: upstream unavailable」,旧文案规则要的是 `http 503` 或 `service unavailable`,对不上;`TransientAiException` 也已删,要等 Task 11 按异常类型判断。200 非 JSON 那条转绿靠的是旧 `isTransportFailure` 里的 `IOException` 判断:`OpenAIInvalidDataException` 的 cause 是 Jackson 的 `JsonParseException`,它继承 `IOException`。把 `streamCutMidStreamMustFail` 和 `cachedPromptTokensAreReported` 的 `@Disabled` 去掉后:前者 FAIL(`completed` 是 true),后者应当 PASS——它通过是一处行为变化(旧栈读不到缓存命中的 token 数,`hitTokens` 恒为 null),要在交付记录里单列「行为变化」写明;不通过就保留 `@Disabled` 并如实报告,不要为了转绿去改生产代码**
 - [ ] **Step 2:写 `GuardedChatModelTest`**(用一个按脚本返回 `Flux<ChatResponse>` 的假 `ChatModel`,不连网络;`Probe` 用 `ModelAccessTestSupport.probe`)
 
 ```java

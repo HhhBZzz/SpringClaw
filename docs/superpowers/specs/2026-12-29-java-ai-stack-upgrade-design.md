@@ -556,23 +556,38 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
   `OpenAIInvalidDataException`(响应体不合法)、`OpenAIRetryableException`。
 - 用量:2.1.1 把接口返回的用量转成 `DefaultUsage`,缓存命中的 token 数放在
   `getCacheReadInputTokens()` 上,原对象放在 `getNativeUsage()` 里。项目用量抽取器靠反射
-  读公开取值方法,升级后仍能读到(读源码判断,由护栏测试确认)。
+  读公开取值方法,升级后能读到(读源码判断,由护栏测试 `cachedPromptTokensAreReported` 确认)。
+  旧栈读不到(见下面「现状实测」),所以这是升级带来的一处行为变化:缓存命中的 token 数
+  从「一直为空」变成「有数」。
 
-**现状实测(2026-12-29,在旧栈 1.1.2 上用一次性探针测得,探针未保留)**
+**现状实测(2026-12-29,在旧栈 1.1.2 上测得;护栏测试 `ModelAccessGuardTest` 留在仓库里,其余是一次性探针、未保留。同日按护栏测试与复测更正过三处)**
 
 - 供应商把流中途掐断(没发结束标记、没有 `finish_reason`):旧栈把流当作正常结束,
   已收到的半截内容被当成完整回答。
 - 流式过程中停顿超过读超时:旧栈抛 `WebClientResponseException`(原因是
   `ReadTimeoutException`),但 `ModelTransportGuardService.isTransportFailure` 判为
   「不是传输故障」,与 `AiProviderRuntimeFactory` 里的注释所说相反。
-- 供应商返回 200 但响应体不是 JSON:旧栈算传输故障,并立即冷却整个供应商。
+- 供应商返回 200 但响应体不是 JSON:旧栈算传输故障。冷却到哪一级看谁在标记(见下面
+  「冷却分两级」):经 `ModelCallExecutor` 调用且切换到下一个供应商成功时,只冷却出错的模型。
 - 供应商返回 429:旧栈抛的是 `NonTransientAiException`,要靠响应体文案里出现
   `rate limit`、`too many requests` 等关键词才算传输故障;文案里没有这些词时不会切换供应商。
 - 供应商返回 503:抛 `TransientAiException`,算传输故障并冷却。返回 401:不算,也不冷却。
 - 超时设为 2 秒时,一串 10 帧、总时长约 5 秒的流能完整收到,不会被整体超时切断
   (实测 5034 毫秒)。
-- 端口没人监听(连接被拒绝):旧栈等到读超时才报错(2 秒超时下实测约 2006 毫秒),
-  算传输故障,冷却该模型但不冷却整个供应商。
+- 端口没人监听(连接被拒绝):立即报错,不等到读超时(同步调用抛 `ResourceAccessException`、
+  流式抛 `WebClientRequestException`,根因都是 `ConnectException`;复测预热后 2–8 毫秒),
+  算传输故障。此前探针记的「等到读超时才报错,约 2006 毫秒;冷却该模型但不冷却整个
+  供应商」未能复现,已作废。
+- 冷却分两级(复测,依据 `ModelTransportGuardService` 与 `ModelCallExecutor`):出错的模型
+  (`markModelFailure`)和整个供应商(`markProviderFailure`)。`ModelCallExecutor` 遇到失败
+  只标记模型,切换到下一个供应商成功就结束;所有候选都失败后才标记供应商。把失败直接
+  交给 `markFailure` 时,读超时类(根因文案含 `read timed out`、`SocketTimeoutException`
+  或连接提前关闭)按连续次数达到阈值(默认 2)才冷却,其余传输故障立即冷却整个供应商
+  (连接被拒绝属于后者)。
+- 用量里的缓存命中 token 数:旧栈读不到。`TokenCacheUsageExtractor` 只认 `getX`/`isX`
+  风格的取值方法,而 `OpenAiApi.Usage` 是 record(访问器是 `cachedTokens()` 这类),
+  真实链路上 `hitTokens` 恒为 null(响应里其实带着 `cached_tokens`)。这是升级前就有的
+  产品缺陷,不在本次升级范围内修;升级后能否读到由护栏测试确认。
 - base URL 拼接出的实际请求路径:末尾没有版本段时补 `/v1`;以 `/v3` 这类版本段结尾时
   原样拼接;末尾带 `/` 且以 `/v1` 结尾时会拼出 `/v1/v1/`(接入层在拼接前先去掉末尾的
   `/`,所以配置成这样也不会触发)。

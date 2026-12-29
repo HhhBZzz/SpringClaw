@@ -315,12 +315,15 @@ aMessageThatAlwaysFailsIsProcessedThreeTimesThenDeadLettered() {
     // 第二条也要 timeout:第 3 次 chat 一登记,不带 timeout 的下一条会抢在第 3 次 markFailed 之前
     // Awaitility 至多 20 秒:amqpAdmin.getQueueInfo("chat.upgrade-retry.dead").getMessageCount() == 1
     // amqpAdmin.getQueueInfo("chat.upgrade-retry.request").getMessageCount() == 0
+    // verify(chatService, times(3)).chat(any(AcceptedChatCommand.class))
+    // verify(store, times(3)).markFailed(any(), anyString())
+    // 最后两条不带 timeout:上面两条带 timeout 的数到 3 次就通过,只守得住「至少 3 次」;消息进了死信队列就不会再被处理,这里的次数是最终值,偏多、偏少都会失败
 }
 ```
 
 「处理 3 次」的依据(读代码核实):`consume` 里 `chatService.chat` 抛的错被 catch 住,但 `markFailed` 不在 try 里,它抛出的异常会传出 `consume`;监听器在进程内重试,`max-attempts: 3` 就是共处理 3 次(间隔 1 秒、2 秒;新栈的 `max-retries: 2` 总次数相同)。重试用尽后因为 `default-requeue-rejected: false`、抛的又不是 `AmqpRejectAndDontRequeueException`,消息经 `x-dead-letter-exchange` 进 `chat.dead-letter.queue`。消费方法被调到,说明监听器仍在用项目自己的 `MessageConverter`(转换失败进不到 `consume`);`requireMatchingAcceptance` 逐字段比对通过,说明消息反序列化无损。不加正向用例:`ChatService` 是 mock,不会把 run 推到 COMPLETED,`markCompleted` 会抛。
 
-- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=AsyncChatConsumerRetryIT`,连跑 2 次,Expected: 两次都 PASS(这个测试靠时序,跑一次不算数)。若监听器实际行为与上面的假设不符(次数不是 3、或不进死信),查清原因写进交付记录;不放宽断言**
+- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=AsyncChatConsumerRetryIT`,连跑 2 次,Expected: 两次都 PASS(这个测试靠时序,跑一次不算数)。「故意改坏」两个方向都要做:偏多——前面加环境变量 `SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_MAX_ATTEMPTS=4` 跑同一个命令(共处理 4 次),Expected: FAIL 在最后那两条不带 timeout 的 `times(3)` 上;偏少——把最后那条 `times(3)` 临时改成 `times(4)`,Expected: FAIL;都还原后再跑一次,Expected: PASS。若监听器实际行为与上面的假设不符(次数不是 3、或不进死信),查清原因写进交付记录;不放宽断言**
 - [ ] **Step 3:Commit** `test(upgrade): 换栈护栏——异步消息重试到死信队列`
 
 ### Task 7:向量召回隔离护栏

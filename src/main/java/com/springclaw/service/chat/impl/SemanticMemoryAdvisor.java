@@ -4,6 +4,7 @@ import com.springclaw.common.support.ConversationScopeSupport;
 import com.springclaw.service.memory.MemoryService;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
 import org.springframework.ai.chat.client.advisor.api.StreamAdvisor;
@@ -47,7 +48,9 @@ public class SemanticMemoryAdvisor implements CallAdvisor, StreamAdvisor {
 
     @Override
     public int getOrder() {
-        return 5;
+        // Spring AI 2.x 的 ToolCallingAdvisor 顺序是 HIGHEST_PRECEDENCE + 300,排在它内侧的 advisor 会随每一轮工具调用重跑;
+        // 语义召回每次请求只做一次,所以排在它外侧
+        return Advisor.DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER;
     }
 
     @Override

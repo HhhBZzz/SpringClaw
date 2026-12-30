@@ -252,7 +252,9 @@ class ModelAccessGuardTest {
                     .call().content();
 
             assertThat(result).isEqualTo("hi");
-            verify(memoryService, times(1)).recallBySession(eq("s-1"), anyString(), anyInt());
+            // 计数不按会话 ID 过滤:advisor 链若随工具调用重跑,第二次哪怕拿到空串也要变红
+            verify(memoryService, times(1)).recallBySession(anyString(), anyString(), anyInt());
+            verify(memoryService).recallBySession(eq("s-1"), eq("你好"), eq(8));
         }
     }
 

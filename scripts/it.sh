@@ -81,6 +81,8 @@ log "starting disposable services ($RUN_ID)"
 
 # 参数与 docker-compose.yml 保持一致:application.yml 的 JDBC URL 没有 allowPublicKeyRetrieval,
 # 所以 MySQL 8 必须默认用 mysql_native_password。
+# max-connections 要盖住整套测试:每个起 Spring 上下文的测试类各占一个 10 条连接的 Hikari 池(项目用默认值),
+# 上下文被 Spring 缓存到 JVM 退出才释放,现在 7 个共 70 条;上限 50 时第 7 个上下文因 Too many connections 起不来。
 docker run -d --name "$MYSQL_CONTAINER" \
   -p 127.0.0.1::3306 \
   -e MYSQL_ROOT_PASSWORD="$MYSQL_PASSWORD" \
@@ -91,7 +93,7 @@ docker run -d --name "$MYSQL_CONTAINER" \
   --character-set-server=utf8mb4 \
   --collation-server=utf8mb4_0900_ai_ci \
   --innodb-buffer-pool-size=128M \
-  --max-connections=50 \
+  --max-connections=200 \
   --performance-schema=0 >/dev/null
 
 # 不要覆盖 entrypoint / command,否则 Redis Stack 的 RediSearch 模块不会加载。

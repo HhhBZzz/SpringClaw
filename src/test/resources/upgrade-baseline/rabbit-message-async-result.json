@@ -1,0 +1,1 @@
+{"body":"{\"requestId\":\"req-rabbit\",\"status\":\"COMPLETED\",\"sessionKey\":\"session-1\",\"channel\":\"api\",\"answer\":\"answer\",\"model\":\"model\",\"createdAt\":1700000000000,\"completedAt\":1700000000001,\"errorMessage\":\"\",\"userId\":\"user-1\"}","contentType":"application/json","headers":{"__TypeId__":"com.springclaw.service.chat.async.AsyncChatResultPayload"}}

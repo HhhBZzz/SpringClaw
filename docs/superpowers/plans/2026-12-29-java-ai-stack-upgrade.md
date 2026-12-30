@@ -43,7 +43,7 @@
 ## 通用约定
 
 - 路径缩写:`M/` = `src/main/java/com/springclaw/`,`T/` = `src/test/java/com/springclaw/`,`R/` = `src/main/resources/`,`TR/` = `src/test/resources/`。
-- 基线工具(Task 3 起可用):`UpgradeBaseline`(包 `com.springclaw.testsupport`)。加 `-Dspringclaw.baseline.record=true` 是记录模式(写基线文件并通过);不加是比对模式(缺文件或内容不同即失败)。`-Dspringclaw.baseline.dir=<子目录>` 指定读写 `TR/upgrade-baseline/` 下的哪个子目录,不给就是根目录。基线文件随代码提交:根目录下的是旧栈写的内容,只许在旧栈上记录;`after-upgrade/` 下的是新栈写的(Task 17)。
+- 基线工具(Task 3 起可用):`UpgradeBaseline`(包 `com.springclaw.testsupport`)。加 `-Dspringclaw.baseline.record=true` 是记录模式(写基线文件并通过);不加是比对模式(缺文件或内容不同即失败)。`-Dspringclaw.baseline.dir=<子目录>` 指定读写 `TR/upgrade-baseline/` 下的哪个子目录,不给就是根目录。基线文件随代码提交:根目录下的是旧栈写的内容,只许在旧栈上记录;`after-upgrade/` 下的是新栈写的(Task 14 记向量记录 1 份,Task 17 记 11 份)。
 - 「故意改坏」自检:改坏 → 跑指定测试、必须失败 → 还原(`git diff` 确认还原干净)→ 再跑通过。结果写进交付记录。
 - 提交:每个任务末尾一次提交,`git add` 只加本任务列出的文件;提交说明用中文,前缀沿用仓库习惯(`test(...)`、`build(...)`、`fix(...)`、`refactor(...)`、`docs(...)`),结尾一行 `Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>`。
 - 交付记录:每个任务结束时写一段「改了什么 / 测试增删 / 没验证到的」,攒起来给 PR 描述用(G4 要求测试增删逐条说明)。
@@ -94,7 +94,7 @@ public final class ScriptedModelServer implements AutoCloseable {
 ```java
 answersNonStreamingCompletion()          // POST baseUrl()+"/v1/chat/completions" → 200;体含 "content":"你好"、"finish_reason":"stop"、id/object/created/model/usage;requests().get(0).path() 等于 "/v1/chat/completions";headers.get("authorization") 等于 "Bearer k"
 streamsPiecesWithUsageAndDoneMarker()    // 体含 "stream":true 与 "include_usage":true;响应体依次含每片内容、"finish_reason":"stop"、"prompt_tokens":11,以 "data: [DONE]" 收尾
-cutStreamHasNoFinishReasonNorDoneMarker()// 对 streamCut(...) 的流式请求:能读到的响应体含各片内容,不含 "finish_reason" 与 "[DONE]"(读到 EOF 或连接被关都算)
+cutStreamHasNoFinishReasonNorDoneMarker()// 对 streamCut(...) 的流式请求:能读到的响应体含各片内容,不含非 null 的 finish_reason(即不含 "finish_reason":")与 "[DONE]"(读到 EOF 或连接被关都算)
 servesEmbeddingsOnVersionedPath()        // POST baseUrl()+"/v1/embeddings" → 200;体含 "embedding":[0.1,0.2,0.3,0.4]
 recordsRequestsAndRepeatsLastReply()     // 两条应答、发三次请求:第三次拿到第二条应答的内容;requestCount() == 3;stream() 判断正确
 ```
@@ -144,7 +144,7 @@ final class ModelAccessTestSupport {
 ```
 
 `properties(...)`:primary(密钥 `API_KEY`、地址 a、`model` = `models` = `["m-a"]`)、qwen(密钥 `API_KEY`、地址 b、`model` = `models` = `["m-b"]`)、其余三个 `enabled=false`;`setActiveProvider("primary")`、`setRequestTimeoutSeconds(timeoutSeconds)`。primary 只给一个模型,失败后才会切到 qwen。
-`service(...)` 旧栈写法照抄 `T/com/springclaw/service/ai/AiProviderServiceTest.newService`(第 322–344 行:`ObservationRegistry.NOOP`、`StaticListableBeanFactory` 提供 `RestClient.Builder` 与 `WebClient.Builder`、`RetryTemplate.builder().maxAttempts(1).build()`、`mock(ToolCallingManager.class)`、最后一个参数是 `key -> ""`——不读环境变量里的密钥);`AiProviderStateService` 的打桩也照抄那个方法(`resolvePreferredProvider("primary")` 返回 `"primary"`、`resolvePreferredModel(anyString(), anyString())` 返回第二个入参、`switchMode()` 返回 `"runtime-memory"`)。
+`service(...)` 旧栈写法照抄 `T/com/springclaw/service/ai/AiProviderServiceTest.newService`(第 322–344 行:`ObservationRegistry.NOOP`、`StaticListableBeanFactory` 提供 `RestClient.Builder` 与 `WebClient.Builder`、`RetryTemplate.builder().maxAttempts(1).build()`、最后一个参数是 `key -> ""`——不读环境变量里的密钥),只有工具管理器不照抄:传 `ToolCallingManager.builder().build()`(不能传 `mock(ToolCallingManager.class)`:旧栈的工具循环在 `OpenAiChatModel` 内部,用的是传给它的这个管理器,mock 会让工具调用空指针;生产里是 `AiProviderRuntime` 传入的、由 `ToolCallingAutoConfiguration` 提供的同款管理器);`AiProviderStateService` 的打桩也照抄那个方法(`resolvePreferredProvider("primary")` 返回 `"primary"`、`resolvePreferredModel(anyString(), anyString())` 返回第二个入参、`switchMode()` 返回 `"runtime-memory"`)。
 `executor(...)` = `new ModelCallExecutor(service, guard, mock(LlmUsageRecordService.class), 2, 0)`。
 
 - [ ] **Step 1:写 `ModelAccessGuardTest`**(每个测试用新的 `TwoProviders`、新的 guard,互不串冷却状态)
@@ -159,21 +159,23 @@ stallLongerThanReadTimeoutEndsWithError()                 // 超时 2 秒;stream
 connectionRefusedIsTransportFailure()                     // 端口取自 ServerSocket(0) 后关掉;call 抛错;guard.isTransportFailure(抛出的) == true(不断言耗时)
 providerErrorSwitchesToNextProvider()                     // a.reset(failure(429, "{\"error\":{\"message\":\"Requests rate limit exceeded\",\"type\":\"rate_limit\"}}"));executor.execute(active, "test", true, c -> c.chatClient().prompt().user("你好").call().content()) → value == "默认回答"、result.client().providerId() == "qwen"、a.requestCount() == 1
 gatewayErrorSwitchesToNextProvider()                      // 同上,应答 failure(503, "{\"error\":{\"message\":\"upstream unavailable\"}}")
-unauthorizedErrorDoesNotSwitchAndDoesNotCool()            // a 应答 failure(401, "{\"error\":{\"message\":\"bad key\"}}"):call 抛错;a.requestCount() == 1、b.requestCount() == 0;guard.isModelCoolingDown("primary", MODEL_A) 与 isProviderCoolingDown("primary") 都是 false
-nonJsonSuccessResponseMustSwitch()                        // a 应答 failure(200, "not json at all")【Review Focus 3】→ 切到 qwen;a.requestCount() == 1;guard.isProviderCoolingDown("primary") == true
+unauthorizedErrorDoesNotSwitchAndDoesNotCool()            // a 应答 failure(401, "{\"error\":{\"message\":\"bad key\"}}"):executor.execute(active, "test", true, ASK) 抛错;a.requestCount() == 1、b.requestCount() == 0;guard.isModelCoolingDown("primary", MODEL_A) 与 isProviderCoolingDown("primary") 都是 false(要经执行器调用:直接 call 的话 guard 根本没被用到,这两个断言恒真)
+nonJsonSuccessResponseMustSwitch()                        // a 应答 failure(200, "not json at all")【Review Focus 3】→ 切到 qwen;a.requestCount() == 1;guard.isModelCoolingDown("primary", MODEL_A) == true、guard.isProviderCoolingDown("primary") == false(旧栈现状:切换成功后执行器直接返回,不调 markProviderFailure,只冷却出错的模型)
 reasoningContentIsNotSentBack()                           // a.reset(toolCallWithReasoning("call-1","echo","{\"text\":\"hi\"}","思考内容不得回传"), answer("hi"));带 .tools(new EchoTool()) 调用 → 结果 "hi";a.requests().get(1).body() 不含 "reasoning_content" 与 "思考内容不得回传"
-semanticRecallRunsOncePerRequestEvenWithToolCalls()       // a.reset(toolCall("call-1","echo","{\"text\":\"hi\"}"), answer("hi"));mock MemoryService:recallBySession(eq("s-1"), anyString(), anyInt()) 返回一条 Document;advisor = new SemanticMemoryAdvisor(memoryService, 8, 400);withAdvisor(active.chatClient(), advisor) 后带 .toolContext(Map.of("chat_memory_conversation_id","s-1","springclaw.user_id","u-1")) 与 .tools(new EchoTool()) 调用 → verify(memoryService, times(1)).recallBySession(eq("s-1"), anyString(), anyInt())
-cachedPromptTokensAreReported()                           // a.reset(answerWithUsage("ok", new Usage(11, 7, 5)));ChatResponse r = …call().chatResponse();TokenCacheUsageExtractor.extract(r.getMetadata().getUsage().getPromptTokens(), r.getMetadata().getUsage()).hitTokens() == 5
+semanticRecallRunsOncePerRequestEvenWithToolCalls()       // a.reset(toolCall("call-1","echo","{\"text\":\"hi\"}"), answer("hi"));mock MemoryService:recallBySession(eq("s-1"), anyString(), anyInt()) 返回一条 Document;advisor = new SemanticMemoryAdvisor(memoryService, 8, 400);withAdvisor(active.chatClient(), advisor) 后带 .advisors(spec -> spec.params(Map.of("chat_memory_conversation_id","s-1","springclaw.user_id","u-1"))) 与 .tools(new EchoTool()) 调用 → 结果 "hi";verify(memoryService, times(1)).recallBySession(eq("s-1"), anyString(), anyInt())。会话 ID 走 advisor 参数,与生产代码 `ConversationAdvisorSupport.apply` 同一接法(旧栈上 `.toolContext(...)` 进不了 advisor 的 `request.context()`)
 ```
 
-`@Disabled` 的两条(注解里写明「旧栈现状:见设计文档附录 A「现状实测」;升级后在 Task 10/11 启用」):
+`@Disabled` 的三条(注解里写明「旧栈现状:见设计文档附录 A「现状实测」;升级后在 Task 10/11 启用」;第三条的现状附录 A 里原先没登记,已补):
 
 ```java
 streamCutMidStreamMustFail()          // 【Review Focus 1】a.reset(streamCut(content("前半"), content("后半")));probe(stream(active)) → completed == false、error != null、guard.isTransportFailure(error) == true、error.getMessage() 含 "premature end of stream"
 rateLimitWithoutKeywordsMustSwitch()  // 【Review Focus 2】a 应答 failure(429, "{\"error\":{\"code\":\"RATE_LIMITED\",\"msg\":\"slow down\"}}") → 切到 qwen;a.requestCount() == 1
+cachedPromptTokensAreReported()       // a.reset(answerWithUsage("ok", new Usage(11, 7, 5)));ChatResponse r = …call().chatResponse();TokenCacheUsageExtractor.extract(r.getMetadata().getUsage().getPromptTokens(), r.getMetadata().getUsage()).hitTokens() == 5
 ```
 
-- [ ] **Step 2:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: 12 过、2 跳过;哪条在旧栈上不过,先查清原因再决定是改断言还是标 `@Disabled` 并写明现状**
+`ASK`(测试类里的常量,`ModelCallExecutor.ModelOperation<String>`)= `client -> client.chatClient().prompt().user("你好").call().content()`;`active` = `service.activeClient()`。
+
+- [ ] **Step 2:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: 11 过、3 跳过(上面三条 `@Disabled`);哪条在旧栈上不过,先查清原因再决定是改断言还是标 `@Disabled` 并写明现状**
 - [ ] **Step 3:Commit** `test(upgrade): 换栈护栏——模型接入层行为`
 
 ### Task 3:基线工具与模型请求线格式基线
@@ -194,13 +196,13 @@ public final class UpgradeBaseline {
     public static String shapeJson(String json);            // 只留结构:对象→各键的形状,数组→首元素的形状(空数组→[]),字符串→"string",数字→"number",布尔→"boolean",null→null
     public static String baselineResource(String directory, String name);   // 读 TR/upgrade-baseline/<directory>/<name>.json;directory 为空串表示根目录
     public static List<String> baselineNames(String directory);              // 该子目录下全部 .json 的基线名;目录不存在返回空列表
-    public static ObjectMapper newMapper();                                   // 与注入到生产代码的 mapper 配置一致:旧栈 Jackson2ObjectMapperBuilder.json().build(),Task 9 换成 JsonMapper.builder().build()
+    public static ObjectMapper newMapper();                                   // 与注入到生产代码的 mapper 开关一致:旧栈正文见下,Task 9 换成新栈里与 Boot 4.2.1 注入的 JsonMapper 开关一致的写法(在 Task 9 实测确定)
     public static void assertEqualsToBaseline(String name, String actual);          // 记录模式:写进当前子目录并通过;比对模式:从当前子目录读,缺文件或不同则失败并打印两边
     public static void assertShapeEqualsToBaseline(String name, String json);       // 对 shapeJson(json) 做同样的事
 }
 ```
 
-`newMapper()` 旧栈正文是 `Jackson2ObjectMapperBuilder.json().build()`:项目没有自己的 Jackson 配置(`src/main` 下没有 `ObjectMapper` bean、没有 builder customizer,`application.yml` 里没有 `spring.jackson.*`),Boot 注入给生产代码的就是这个 mapper——已注册 `JavaTimeModule`,`Instant` 写成 ISO-8601 字符串,读的时候容忍未知键。裸的 `new ObjectMapper()` 不行:读不了 `Instant` 字符串,还会把时间写成数字,和线上存的对不上。Task 4 的测试把它传给注入 mapper 的生产入口,并用它读回。
+`newMapper()` 旧栈正文是 `Jackson2ObjectMapperBuilder.json().featuresToDisable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, SerializationFeature.WRITE_DURATIONS_AS_TIMESTAMPS).build()`。项目没有自己的 Jackson 配置(`src/main` 下没有 `ObjectMapper` bean、没有 builder customizer,`application.yml` 里没有 `spring.jackson.*`),生产代码从 Spring 拿到的 mapper 是 Boot 的 `JacksonAutoConfiguration` 建的。它不等于裸的 `Jackson2ObjectMapperBuilder.json().build()`:Boot 多关了上面两个开关,把 `Instant`、`Duration` 写成 ISO-8601 字符串,裸构建器写成数字、`LocalDateTime` 写成数组(2026-12-29 用一次性探针对比过开关与样本输出:上面这行与 Boot 注入的 mapper 开关全同、样本输出逐字相同)。这个 mapper 已注册 `JavaTimeModule`,读的时候容忍未知键。裸的 `new ObjectMapper()` 不行:读不了 `Instant` 字符串,还会把时间写成数字,和线上存的对不上。Task 4 的测试把它传给注入 mapper 的生产入口,并用它读回。
 
 这个类里只有 `newMapper()` 的正文在 Task 9 随升级更换,其余升级前后原样编译,所以遍历 `JsonNode` 只用两版 Jackson(2.19.2 与 3.1.9)都有的方法:`isObject()`、`isArray()`、`isValueNode()`、`isNumber()`、`isTextual()`、`isBoolean()`、`isNull()`、`size()`、`get(int)`、`textValue()`、`booleanValue()`、`decimalValue()`、`properties()`(两版都返回 `Set<Map.Entry<String, JsonNode>>`)、`values()`(2.19.2 返回 `Iterator`、3.1.9 返回 `Collection`,只用增强 `for` 遍历,不声明它的类型)。不许用 `fields()`、`fieldNames()`、`elements()`(3.x 已删),也不许用 `propertyNames()`、`isString()`、`asString()`、`stringValue()`(2.19.2 没有)。
 
@@ -216,7 +218,7 @@ beanOutputConverterFormat()            // new BeanOutputConverter<>(ProbeRecord.
 
 `ProbeRecord` 是测试里的 `record ProbeRecord(String name, int count) {}`。
 
-`failureDecisionsTable()`:对下表每个场景,用新的 `TwoProviders`、`guard()` 跑一次,记 `{completed, errorType, transportFailure, coolsDown, reason}`。非流式场景用 `call()` 包在 try/catch 里;流式场景用 `probe(stream(...))`。`transportFailure` = `guard.isTransportFailure(error)`;先 `guard.markFailure("primary", error)` 再取 `coolsDown` = `guard.isProviderCoolingDown("primary")`;`reason` = `new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage())`(没有 error 时为 null)。
+`failureDecisionsTable()`:对下表每个场景,用新的 `TwoProviders`、`guard()` 跑一次,记 `{completed, errorType, transportFailure, coolsDown, reason}`。非流式场景用 `call()` 包在 try/catch 里;流式场景用 `probe(stream(...))`。`transportFailure` = `guard.isTransportFailure(error)`;先 `guard.markFailure("primary", error)` 再取 `coolsDown` = `guard.isProviderCoolingDown("primary")`;`reason` = `new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage())`(没有 error 时为 null)。`reason` 里的端口号记成占位符 `<port>`:`connectRefused` 与 `stall` 两行的文案带着 `127.0.0.1:<随机端口>`(端口来自 `ServerSocket(0)` 与 `ScriptedModelServer` 绑的 `127.0.0.1:0`),旧栈原样透传,不占位的话同一份代码两次跑出的基线不同。只替换端口号,主机、路径与其余文案原样保留;只对 `reason` 这一列做。
 
 | 键 | a 的应答 | 方式 |
 |---|---|---|
@@ -229,7 +231,7 @@ beanOutputConverterFormat()            // new BeanOutputConverter<>(ProbeRecord.
 | `nonJson200` | `failure(200, "not json at all")` | call |
 | `streamCut` | `streamCut(content("前半"), content("后半"))` | stream |
 
-- [ ] **Step 2:跑 `mvn -o test -Dtest=ModelWireBaselineTest -Dspringclaw.baseline.record=true`,Expected: 全过,4 个基线文件生成;打开 `failure-decisions.json` 确认内容与设计文档附录 A「现状实测」一致(不一致就以实测为准,在交付记录里写明)**
+- [ ] **Step 2:跑 `mvn -o test -Dtest=ModelWireBaselineTest -Dspringclaw.baseline.record=true`,Expected: 全过,4 个基线文件生成;打开 `failure-decisions.json` 确认内容与设计文档附录 A「现状实测」一致(不一致就以实测为准,在交付记录里写明);去掉 `-Dspringclaw.baseline.record=true` 再跑两次,Expected: 都是 5 过、0 失败,基线文件没有变化(同一份代码三次结果相同;不同就停下报告,不要自己加别的过滤)**
 - [ ] **Step 3:改坏 `TR/upgrade-baseline/chat-request-body.json` 里任一值,跑 `mvn -o test -Dtest=ModelWireBaselineTest`,Expected: FAIL;还原后再跑,Expected: PASS**
 - [ ] **Step 4:Commit** `test(upgrade): 换栈护栏——基线工具与模型请求线格式基线`
 
@@ -253,13 +255,13 @@ beanOutputConverterFormat()            // new BeanOutputConverter<>(ProbeRecord.
 | `memoryRecordTagsEncodeTheSameWay` | `MemoryRecordEntity.encodeList(...)` | 找该类的现有测试;没有就自建最小对象 | `memory-record-tags` |
 | `asyncChatResultShapeStaysReadable` | `AsyncChatResultStore.markCompleted(...)` 传给 `RBucket.set(...)` 的 JSON(`RedissonClient`、`RBucket` 用 Mockito 替身,写法见 `AsyncChatResultStoreProjectionTest` 第 193 行起) | `T/com/springclaw/service/chat/async/AsyncChatResultStoreProjectionTest` | `async-chat-result` |
 | `runStateAndRunEventShapeStayReadable` | `MySqlRunLifecycleStore.create(RunState, RunEvent.Draft)` 传给 `JdbcTemplate.update` 的 `state_json` 与 `event_json` 参数(`JdbcTemplate` 用 Mockito 替身) | `T/com/springclaw/runtime/contract/RunStateContractTest`、`RunEventContractTest` | `run-state`、`run-event` |
-| `workspaceToolResultShapeStaysReadable` | `ToolExecutionResultSerializer.serialize(...)` | `T/com/springclaw/service/workspace/ToolExecutionResultSerializerTest` | `workspace-tool-result` |
+| `workspaceToolResultShapeStaysReadable` | `ToolExecutionResultSerializer.serialize(...)`(`result` 入参用 `LinkedHashMap`,不用 `Map.of`:`resultType` 记的是入参的类名,不把 JDK 内部类名记进基线) | `T/com/springclaw/service/workspace/ToolExecutionResultSerializerTest` | `workspace-tool-result` |
 | `redisShortTermMemoryShapeStaysReadable` | `RedisShortTermMemoryStore.append(scope, entry)` 传给 `RScript.eval` 的第 3 个可变参数(即 Lua 里的 `ARGV[3]`;`RedissonClient`、`RScript` 用 Mockito 替身,写法见 `RedisShortTermMemoryStoreTest` 里的 `failingRedisson`),不需要真实 Redis | `T/com/springclaw/service/memory/store/RedisShortTermMemoryStoreTest` | `redis-short-term-memory` |
-| `rabbitAsyncMessagesKeepHeadersAndBody` | `new RabbitMQConfig().rabbitMessageConverter().toMessage(payload, new MessageProperties())` 的头与体;payload 分别取 `AsyncChatRequestMessage` 与 `AsyncChatResultPayload` 各一个固定实例 | — | `rabbit-message-async-request`、`rabbit-message-async-result` |
+| `rabbitAsyncMessagesKeepHeadersAndBody` | `new RabbitMQConfig().rabbitMessageConverter().toMessage(payload, new MessageProperties())` 的头、`contentType` 与体;payload 分别取 `AsyncChatRequestMessage` 与 `AsyncChatResultPayload` 各一个固定实例 | — | `rabbit-message-async-request`、`rabbit-message-async-result` |
 
 `toolInvocationSnapshotShapeStaysStable` 另加硬断言:`snapshot.argumentsHash()` 等于记录模式跑出来的字面量(64 位十六进制,写死在测试里),哈希算法升级前后必须一致——`argumentsHash` 是拿 `toolName`、`toolsetId` 与 `argumentsCanonicalJson` 拼起来算的 SHA-256,用户确认工具调用时靠它复算比对。Jackson 3 默认把对象属性改成按字母序输出,同一个入参的 JSON 会变、哈希跟着变;入参里那个 `ProbeArgs` 就是为了让这种变化落到这条断言上。
 
-- [ ] **Step 1:写 `PersistedJsonFixtures` 与测试**(记录每个入口「写出的那个对象或文本」的 `canonicalJson`;RabbitMQ 的记 `{"headers": <头的映射>, "body": <体字符串>}`;读回用的 mapper,以及传给注入 mapper 的生产入口的 mapper——`MessageEventToolAuditService` 的公开构造器、`MySqlRunLifecycleStore`、`AsyncChatResultStore`、`ToolExecutionResultSerializer`——都取 `UpgradeBaseline.newMapper()`。随时间或随机变化的值在记基线之前换成固定占位符,规则写在 `PersistedJsonFixtures` 里:`async-chat-result` 的 `completedAt`(`markCompleted` 取的是当前时间)→ `<now>`;`run-event` 的 `eventId`(`MySqlRunLifecycleStore` 给每条事件现生成随机 ID)→ `<uuid>`)
+- [ ] **Step 1:写 `PersistedJsonFixtures` 与测试**(记录每个入口「写出的那个对象或文本」的 `canonicalJson`;RabbitMQ 的记 `{"headers": <头的映射>, "contentType": <`MessageProperties.getContentType()`>, "body": <体字符串>}`(`contentType` 决定消费端的转换器认不认这条消息,Task 12 Step 3 的判断靠它);读回用的 mapper,以及传给注入 mapper 的生产入口的 mapper——`MessageEventToolAuditService` 的公开构造器、`MySqlRunLifecycleStore`、`AsyncChatResultStore`、`ToolExecutionResultSerializer`——都取 `UpgradeBaseline.newMapper()`。随时间或随机变化的值在记基线之前换成固定占位符,规则写在 `PersistedJsonFixtures` 里,并且只替换同类型的值(值的类型变了就原样保留,让比对失败,这样占位符不会把「数字变成字符串」这类变化盖掉):`async-chat-result` 的 `completedAt`(`markCompleted` 取的是当前时间)→ 固定数字 `0`(它读回来是 `Long`,不能用字符串占位符——基线文件的内容要能被生产读路径原样读回,Task 17 新旧两个方向互读都靠它);`run-event` 的 `eventId`(`MySqlRunLifecycleStore` 给每条事件现生成随机 ID)→ `<uuid>`)
 - [ ] **Step 2:跑 `mvn -o test -Dtest=PersistedJsonShapeBaselineTest -Dspringclaw.baseline.record=true`,Expected: 全过、11 个基线文件生成**
 - [ ] **Step 3:跑 `mvn -o test -Dtest=PersistedJsonShapeBaselineTest`(比对模式);再改坏任一基线文件里的一个值,Expected: FAIL;还原后 PASS**
 - [ ] **Step 4:Commit** `test(upgrade): 换栈护栏——持久化 JSON 形状基线`
@@ -270,15 +272,16 @@ beanOutputConverterFormat()            // new BeanOutputConverter<>(ProbeRecord.
 - Create: `T/com/springclaw/architecture/ChatHttpShapeBaselineTest.java`
 - Create: `T/com/springclaw/architecture/RestClientTransportBaselineTest.java`
 - Modify: `T/com/springclaw/controller/ChatControllerSpringBootCanonicalSmokeIT.java`(加一个测试方法)
-- Create(记录模式生成):`TR/upgrade-baseline/{http-chat-send,http-chat-async-accepted,http-chat-async-result,http-chat-history,rest-client-user-agent}.json`
+- Create(记录模式生成):`TR/upgrade-baseline/{http-chat-send,http-chat-async-accepted,http-chat-async-result,http-chat-async-result-miss,http-chat-history,http-chat-history-message,rest-client-user-agent}.json`
 
-- [ ] **Step 1:写 `ChatHttpShapeBaselineTest`**(standalone MockMvc,写法参照 `T/com/springclaw/service/chat/impl/ChatControllerCanonicalHttpSmokeTest`;`ChatController` 用公开的 10 参构造器,依赖全 mock。独立 MockMvc 不注册拦截器,所以不经过 `AuthService.authenticateToken`;登录用户靠 `RequestUserContextHolder.set(new RequestUserContext("u-1", "USER", <当前时间 + 60 秒>))` 放进去,`@AfterEach` 里 `RequestUserContextHolder.clear()`;请求上下文里有角色码,`resolveRoleByUserId` 不会被调到。打桩:`runIdentityFactory.create()` → `"r-1"`;`chatService.chat(any())` → `new ChatResponse("r-1", "s-1", "固定回答", "m-a", 1L)`;`asyncChatResultStore.find("r-1", "u-1")` → 一个固定的 `AsyncChatResultPayload`。`messageEventService` 不用打桩:mock 的 `countSessionEvents` 默认返回 0、`listSessionEvents` 默认返回空列表,正好是「依赖返回空列表」)
+- [ ] **Step 1:写 `ChatHttpShapeBaselineTest`**(standalone MockMvc,写法参照 `T/com/springclaw/service/chat/impl/ChatControllerCanonicalHttpSmokeTest`;`ChatController` 依赖全 mock:send、async、poll 与空列表的 history 用公开的 10 参构造器;非空的 history 用例用公开的 13 参构造器(`conversationHistorySource` 传 `"canonical"`,`ConversationHistoryDeriver` 也是 mock——生产默认走 canonical 路径,10 参构造器把它写死成 `message-event`)。独立 MockMvc 不注册拦截器,所以不经过 `AuthService.authenticateToken`;登录用户靠 `RequestUserContextHolder.set(new RequestUserContext("u-1", "USER", <当前时间 + 60 秒>))` 放进去,`@AfterEach` 里 `RequestUserContextHolder.clear()`;请求上下文里有角色码,`resolveRoleByUserId` 不会被调到。打桩:`runIdentityFactory.create()` → `"r-1"`;`chatService.chat(any(AcceptedChatCommand.class))` → `new ChatResponse("r-1", "s-1", "固定回答", "m-a", 1L)`;`asyncChatResultStore.find("r-1", "u-1")` → 一个固定的 `AsyncChatResultPayload`。`messageEventService` 不用打桩:mock 的 `countSessionEvents` 默认返回 0、`listSessionEvents` 默认返回空列表,正好是「依赖返回空列表」)
 
 ```java
 sendKeepsApiResponseEnvelope()      // POST /api/chat/send {sessionKey:"s-1", message:"hi", channel:"api", responseMode:"agent"} → 200;$.code == 0;UpgradeBaseline.assertShapeEqualsToBaseline("http-chat-send", 体)
 asyncAcceptKeepsItsShape()          // POST /api/chat/async(同上) → $.code == 0、$.data.status == "QUEUED";assertShapeEqualsToBaseline("http-chat-async-accepted", 体)
-asyncPollKeepsHitAndMissShapes()    // GET /api/chat/async/r-1 未命中:$.code == 40404、$.message == "未找到异步结果: r-1";命中(asyncChatResultStore.find("r-1","u-1") 返回固定 payload):assertShapeEqualsToBaseline("http-chat-async-result", 体)
+asyncPollKeepsHitAndMissShapes()    // GET /api/chat/async/r-1 未命中:$.code == 40404、$.message == "未找到异步结果: r-1"、assertShapeEqualsToBaseline("http-chat-async-result-miss", 体)(`data: null` 也在里面);命中(asyncChatResultStore.find("r-1","u-1") 返回固定 payload):assertShapeEqualsToBaseline("http-chat-async-result", 体)
 historyKeepsItsShape()              // GET /api/chat/history?sessionKey=s-1(依赖返回空列表):assertShapeEqualsToBaseline("http-chat-history", 体)
+historyMessageKeepsItsShape()       // GET /api/chat/history?sessionKey=s-1(13 参构造器;conversationHistoryDeriver.deriveFull("s-1", 80) 返回 1 条固定 ConversationTurn:new ConversationTurn(ConversationTurn.Role.USER, "hi", "run-1", "api", "u-1", Instant.ofEpochMilli(1_700_000_000_000L), ConversationTurn.Source.CANONICAL)):200;$.code == 0;assertShapeEqualsToBaseline("http-chat-history-message", 体)
 ```
 
 - [ ] **Step 2:在 `ChatControllerSpringBootCanonicalSmokeIT` 加 `healthEndpointStaysStatusOnly()`**:`GET /actuator/health` → 200、`$.status == "UP"`、`$.groups` 不存在
@@ -288,7 +291,7 @@ historyKeepsItsShape()              // GET /api/chat/history?sessionKey=s-1(依�
 defaultRestClientKeepsItsHttpLibrary()   // RestClient.builder().build().get(uri).retrieve().body(String.class) → assertEqualsToBaseline("rest-client-user-agent", 回显值里 "/" 前的库名——不含版本号,升级后版本会变);另硬断言:回显值以 "ReactorNetty/" 开头
 ```
 
-- [ ] **Step 4:跑 `mvn -o test -Dtest='ChatHttpShapeBaselineTest,RestClientTransportBaselineTest' -Dspringclaw.baseline.record=true`,再跑 `scripts/it.sh mvn -o verify -Dit.test=ChatControllerSpringBootCanonicalSmokeIT`,Expected: 全过,5 个基线文件生成**
+- [ ] **Step 4:跑 `mvn -o test -Dtest='ChatHttpShapeBaselineTest,RestClientTransportBaselineTest' -Dspringclaw.baseline.record=true`,再跑 `scripts/it.sh mvn -o verify -Dit.test=ChatControllerSpringBootCanonicalSmokeIT`,Expected: 全过,7 个基线文件生成**
 - [ ] **Step 5:Commit** `test(upgrade): 换栈护栏——HTTP 形状、健康检查、默认 HTTP 底层实现`
 
 ### Task 6:异步消息重试基线
@@ -298,25 +301,29 @@ defaultRestClientKeepsItsHttpLibrary()   // RestClient.builder().build().get(uri
 
 **Interfaces:**
 - Consumes:真实 RabbitMQ、Redis、MySQL(`scripts/it.sh` 提供)。
-- Produces:固定「一条总失败的消息共处理 3 次后进死信队列」(R11、D9 的 `max-retries: 2`)。
+- Produces:固定「一条总失败的消息共处理 3 次后进死信队列」(旧栈是 `application.yml` 的 `spring.rabbitmq.listener.simple.retry.max-attempts: 3`;新栈按 D9、R11 写成 `max-retries: 2`,总次数相同)。
 
-- [ ] **Step 1:写 `AsyncChatConsumerRetryIT`**:`@SpringBootTest` 的属性照抄 `ChatControllerSpringBootCanonicalSmokeIT` 的 `@SpringBootTest(properties = …)`;`@AutoConfigureMockMvc`;`@MockitoBean ChatService`、`@MockitoSpyBean AsyncChatResultStore`;`AuthService` 的打桩照抄那个类;另注入 `AmqpAdmin`。等待用 Awaitility(`spring-boot-starter-test` 自带;Task 9 之后若编译不过,说明新 starter 不再带它,就在 `pom.xml` 的测试依赖里显式加 `org.awaitility:awaitility`,版本由 Boot 托管)。
+- [ ] **Step 1:写 `AsyncChatConsumerRetryIT`**:`@SpringBootTest` 的属性照抄 `ChatControllerSpringBootCanonicalSmokeIT` 的 `@SpringBootTest(properties = …)`,再追加四项,把交换机和三条队列换成这个测试专用的名字:`springclaw.rabbitmq.chat-exchange=chat.upgrade-retry.exchange`、`springclaw.rabbitmq.chat-request-queue=chat.upgrade-retry.request`、`springclaw.rabbitmq.chat-response-queue=chat.upgrade-retry.response`、`springclaw.rabbitmq.chat-dead-letter-queue=chat.upgrade-retry.dead`(同一轮 Failsafe 里,前面几个集成测试类的上下文还活着,它们的监听器也订阅着 `chat.request.queue`,会把这个测试发的消息抢走;换了名字,只有本测试上下文的监听器收这条队列,声明、转换器、消费者和重试配置仍然是项目自己的);`@AutoConfigureMockMvc`;替身只有三个:`@MockitoBean ChatServiceImpl chatService`(声明成具体类:主代码里 `TaskExecutionService` 按具体类型 `ChatServiceImpl` 注入,只实现接口 `ChatService` 的替身会让上下文起不来;消费者 `ChatMessageConsumer` 按接口注入,具体类的替身两处都满足)、`@MockitoSpyBean AsyncChatResultStore store`、`@MockitoBean AuthService`(打桩照抄那个类);`ChatMessageProducer`、`RunIdentityFactory`、`ChatMessageConsumer` 用真的(消息要真的发到队列,run 要真的被受理);另注入 `AmqpAdmin`。等待用 Awaitility(`spring-boot-starter-test` 自带;Task 9 之后若编译不过,说明新 starter 不再带它,就在 `pom.xml` 的测试依赖里显式加 `org.awaitility:awaitility`,版本由 Boot 托管)。
 
 ```java
 aMessageThatAlwaysFailsIsProcessedThreeTimesThenDeadLettered() {
-    // when(chatService.chat(any())).thenThrow(new IllegalStateException("boom"));
+    // when(chatService.chat(any(AcceptedChatCommand.class))).thenThrow(new IllegalStateException("boom"));
     // doThrow(new IllegalStateException("store down")).when(store).markFailed(any(), anyString());
     // 经 MockMvc POST /api/chat/async(带 Bearer 头,请求体同 Task 5),$.code == 0
-    verify(chatService, timeout(20_000).times(3)).chat(any());
-    verify(store, times(3)).markFailed(any(), anyString());
-    // Awaitility 至多 20 秒:amqpAdmin.getQueueInfo("chat.dead-letter.queue").getMessageCount() == 1
-    // amqpAdmin.getQueueInfo("chat.request.queue").getMessageCount() == 0
+    verify(chatService, timeout(20_000).times(3)).chat(any(AcceptedChatCommand.class));
+    verify(store, timeout(20_000).times(3)).markFailed(any(), anyString());
+    // 第二条也要 timeout:第 3 次 chat 一登记,不带 timeout 的下一条会抢在第 3 次 markFailed 之前
+    // Awaitility 至多 20 秒:amqpAdmin.getQueueInfo("chat.upgrade-retry.dead").getMessageCount() == 1
+    // amqpAdmin.getQueueInfo("chat.upgrade-retry.request").getMessageCount() == 0
+    // verify(chatService, times(3)).chat(any(AcceptedChatCommand.class))
+    // verify(store, times(3)).markFailed(any(), anyString())
+    // 最后两条不带 timeout:上面两条带 timeout 的数到 3 次就通过,只守得住「至少 3 次」;消息进了死信队列就不会再被处理,这里的次数是最终值,偏多、偏少都会失败
 }
 ```
 
-「处理 3 次」的依据(读代码核实):`consume` 里 `chatService.chat` 抛的错被 catch 住,但 `markFailed` 不在 try 里,它抛出的异常会传出 `consume`;监听器按 `max-retries: 2` 重投两次。重试用尽后因为 `default-requeue-rejected: false`、抛的又不是 `AmqpRejectAndDontRequeueException`,消息经 `x-dead-letter-exchange` 进 `chat.dead-letter.queue`。消费方法被调到,说明监听器仍在用项目自己的 `MessageConverter`(转换失败进不到 `consume`);`requireMatchingAcceptance` 逐字段比对通过,说明消息反序列化无损。不加正向用例:`ChatService` 是 mock,不会把 run 推到 COMPLETED,`markCompleted` 会抛。
+「处理 3 次」的依据(读代码核实):`consume` 里 `chatService.chat` 抛的错被 catch 住,但 `markFailed` 不在 try 里,它抛出的异常会传出 `consume`;监听器在进程内重试,`max-attempts: 3` 就是共处理 3 次(间隔 1 秒、2 秒;新栈的 `max-retries: 2` 总次数相同)。重试用尽后因为 `default-requeue-rejected: false`、抛的又不是 `AmqpRejectAndDontRequeueException`,消息经 `x-dead-letter-exchange` 进 `chat.dead-letter.queue`。消费方法被调到,说明监听器仍在用项目自己的 `MessageConverter`(转换失败进不到 `consume`);`requireMatchingAcceptance` 逐字段比对通过,说明消息反序列化无损。不加正向用例:`ChatService` 是 mock,不会把 run 推到 COMPLETED,`markCompleted` 会抛。
 
-- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=AsyncChatConsumerRetryIT`,Expected: PASS。若监听器实际行为与上面的假设不符(次数不是 3、或不进死信),查清原因写进交付记录;不放宽断言**
+- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=AsyncChatConsumerRetryIT`,连跑 2 次,Expected: 两次都 PASS(这个测试靠时序,跑一次不算数)。「故意改坏」两个方向都要做:偏多——前面加环境变量 `SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_MAX_ATTEMPTS=4` 跑同一个命令(共处理 4 次),Expected: FAIL 在最后那两条不带 timeout 的 `times(3)` 上;偏少——把最后那条 `times(3)` 临时改成 `times(4)`,Expected: FAIL;都还原后再跑一次,Expected: PASS。若监听器实际行为与上面的假设不符(次数不是 3、或不进死信),查清原因写进交付记录;不放宽断言**
 - [ ] **Step 3:Commit** `test(upgrade): 换栈护栏——异步消息重试到死信队列`
 
 ### Task 7:向量召回隔离护栏
@@ -331,28 +338,49 @@ aMessageThatAlwaysFailsIsProcessedThreeTimesThenDeadLettered() {
   - `TestRedisClients.singleton(String host, int port)`(旧栈返回 `JedisPooled`;Task 9 换成 `RedisClient`,调用方不变)。
   - `VectorRecallIsolationIT`(真实 Redis Stack;类上 `@EnabledIfEnvironmentVariable(named = "REDIS_PORT", matches = ".+")`;`@BeforeAll` 先调 `ExternalServiceGuard.refuseDefaultEndpoint(address, "Redis", 6379)`,写法照抄 `RedisShortTermMemoryStoreTest`)。
 
-夹具:`ConstantEmbeddingModel`(内部类,实现 `EmbeddingModel`:`call(EmbeddingRequest)` 给每条输入返回同一个 4 维向量 `[0.2f,0.2f,0.2f,0.2f]`,`embed(Document)` 返回同一个向量,`dimensions()` = 4;两栈的 `embed(Document)` 都是必须实现的抽象方法,结果用 `new Embedding(vector, index)` 构造,两栈的构造器都是 `(float[], Integer)`);索引名与键前缀用固定值 `springclaw-upgrade-baseline` / `springclaw-upgrade-baseline:`(跑之前先 `FT.DROPINDEX … DD` 清掉上次残留,跑完再清一次);`RedisVectorStore.builder(client, EMBEDDINGS).indexName(..).prefix(..).initializeSchema(true).metadataFields(tag("sessionKey"), tag("channel"), tag("userId"), tag("role"), numeric("timestamp")).build()`;被测对象 `new VectorMemoryService(store, true, 12)`。
+夹具:`ConstantEmbeddingModel`(内部类,实现 `EmbeddingModel`:`call(EmbeddingRequest)` 给每条输入返回同一个 4 维向量 `[0.2f,0.2f,0.2f,0.2f]`,`embed(Document)` 返回同一个向量,`dimensions()` = 4;两栈的 `embed(Document)` 都是必须实现的抽象方法,结果用 `new Embedding(vector, index)` 构造,两栈的构造器都是 `(float[], Integer)`);索引名与键前缀用固定值 `springclaw-upgrade-baseline` / `springclaw-upgrade-baseline:`(跑之前先 `FT.DROPINDEX … DD` 清掉上次残留,跑完再清一次);`RedisVectorStore.builder(client, EMBEDDINGS).indexName(..).prefix(..).initializeSchema(true).metadataFields(tag("sessionKey"), tag("channel"), tag("userId"), tag("role"), numeric("timestamp")).build()`;接着调 `store.afterPropertiesSet()`(索引在这一步建;`build()` 不建,不经 Spring 容器要自己调)。观测点 `VectorStore observed = mock(VectorStore.class, AdditionalAnswers.delegatesTo(store))`:Mockito 的接口替身,只记录调用,所有调用原样转给真实库(两版 `VectorStore` 的抽象方法相同,升级后这一行不用改);被测对象 `new VectorMemoryService(observed, true, 12)`。
 
 - [ ] **Step 1:写测试**(两条文档:`sessionKey = "feishu:ou_o'neil"`、`userId = "user-o'neil"` 的「花生过敏」;`sessionKey = "boring-session"`、`userId = "plain-user"` 的「喜欢徒步」)
 
 ```java
 recallWithQuoteInSessionKeyReturnsOnlyThatSession()   // recallBySession("feishu:ou_o'neil", "过敏", 5):非空;每条 metadata 的 sessionKey 都等于入参【Review Focus 4】
 recallNeverCrossesUsers()                             // recallByUser("user-o'neil", "过敏", 5):非空;每条 metadata 的 userId 都等于入参【Review Focus 4】
-quoteInSessionKeyIsHandledWithoutFallback()           // 上面两次召回之后 runtimeStatus().vectorFailureCount() == 0
-oldStackVectorRecordIsRecordedForUpgrade()            // store.add(一条固定文档:new Document("baseline-doc", "基线向量记录", metadata)——sessionKey "baseline-session"、channel "api"、userId "baseline-user"、role "assistant"、timestamp 1L;向量由 ConstantEmbeddingModel 现算,这个构造器两栈都有);UpgradeBaseline.assertEqualsToBaseline("redis-vector-record", canonicalJson(Map.of("key", <前缀>baseline-doc, "rdb", Base64 of client.dump(<那个键>))))
+quoteInSessionKeyIsHandledWithoutFallback()           // clearInvocations(observed);上面两次召回之后:verify(observed, times(2)).similaritySearch(ArgumentCaptor<SearchRequest>)——恰好 2 次,每次召回 1 次;每个请求的 getFilterExpression() 都非空;runtimeStatus().vectorFailureCount() == 0
+oldStackVectorRecordIsRecordedForUpgrade()            // store.add(一条固定文档:new Document("baseline-doc", "基线向量记录", metadata)——sessionKey "baseline-session"、channel "api"、userId "baseline-user"、role "assistant"、timestamp 1L;向量由 ConstantEmbeddingModel 现算,这个构造器两栈都有);UpgradeBaseline.assertEqualsToBaseline("redis-vector-record", UpgradeBaseline.canonicalJson(Map.of("key", <前缀>baseline-doc, "json", client.jsonGet(<那个键>))))
 ```
 
-- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT -Dspringclaw.baseline.record=true`,Expected: 全过;再不带 `-Dspringclaw.baseline.record=true` 跑一次,Expected: 仍全过(确认 `dump` 出来的字节每次一样;不一样就把基线改成 `HGETALL` 结果的 `canonicalJson`,交付记录里写明)。`quoteInSessionKeyIsHandledWithoutFallback` 若在旧栈上失败而前两条通过:给它加 `@Disabled("旧栈现状:…")` 并写明,Task 18 启用**
+第三条为什么看发出去的请求、而不只看计数:`VectorMemoryService.searchFromVector`(`M/service/memory/impl/VectorMemoryService.java:153–196`)带过滤条件的检索抛异常时,会退回再发一次**不带**过滤条件的检索、在内存里按元数据过滤一遍;这条退回路径不计数、不打日志,只有第二次也抛才让 `vectorFailureCount` 加一。退回之后召回结果照样正确,所以只看结果和计数都发现不了。发出去的请求不一样:没退回时每次召回 1 次检索、带过滤条件;退回时 2 次,第 2 次没有 `filterExpression`。夹具是整个类共用的,替身上的调用会跨用例累计,所以第三条开头先 `clearInvocations(observed)`。
+
+第三条在旧栈上的实测结果(2026-12-30):红——每次召回 2 次检索(第 1 次带过滤条件,在 Redis 里报 `JedisDataException: Syntax error`;第 2 次不带),所以提交时带 `@Disabled`。升级后它也转不了绿——2.1.1 的转换器不转义「:」——怎么处理见 Task 18 Step 1。触发的是键里的「:」与「-」(飞书会话键都带「:」),不是单引号:1.1.2 的 `RedisFilterExpressionConverter` 不做 RediSearch 层的转义;把键里的这两个字符临时去掉、单引号保留,第三条就是绿的。详见设计文档附录 A「现状实测」。
+
+`VectorStore.add` 只收 `List<Document>`(第四条是 `store.add(List.of(document))`)。基线记的是这条键的 JSON 内容,不记 `DUMP` 的字节:`RedisVectorStore` 用 `JSON.SET`(根路径)写入,键类型是 JSON(`TYPE` 返回 `ReJSON-RL`),`HGETALL` 对它报 `WRONGTYPE`;`DUMP` 的字节绑着服务器与模块自己的序列化格式,CI 的 Redis 镜像与本机的不是同一个构建。`client.jsonGet(key)` 返回服务端解析后的对象(整数会变成小数,`canonicalJson` 写回整数形式)。这个调用与 Task 18 的 `jsonSetWithEscape` 在 Jedis 6.0.0 与 8.0.2 上签名相同,Task 9 换客户端类型后调用处不用改。
+
+- [ ] **Step 2:跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT -Dspringclaw.baseline.record=true`,Expected: 全过;跑完 `git status --porcelain` 里已跟踪文件零改动——记录模式会连带重写 Task 3–5 的基线,内容相同时看不出差别,若有已跟踪文件被改,把差异存证后还原,不要提交(原因见 Task 8 Step 0)。再不带 `-Dspringclaw.baseline.record=true` 连跑 2 次,Expected: 两次都全过(确认 `jsonGet` 读回的内容每次一样;不一样就停下报告,不要自己加别的过滤)。「故意改坏」三次,每次还原后都再跑一次确认 PASS:① 改坏基线里的一个值,Expected: 第四条 FAIL;② 把 `recallNeverCrossesUsers` 期望的 userId 改成另一个用户,Expected: 第二条 FAIL;③ 模拟退回——临时把 `AdditionalAnswers.delegatesTo(store)` 换成自定义的 `Answer`:凡是 `getFilterExpression() != null` 的 `similaritySearch` 都抛 `IllegalStateException`(不能只抛第一次:夹具全类共用,第三条排在其它用例之后执行,「只抛第一次」会被前面的用例用掉),其余照旧转给真实库,Expected: 第三条 FAIL(每次召回 2 次检索,共 4 次,一半没有过滤条件),另两条关于召回结果的断言照样通过(退回之后在内存里过滤,结果相同)。这个改坏只在第三条本来是绿的时候才有意义;旧栈上第三条本来就红(见上面「实测结果」),要先临时把键里的「:」「-」去掉(单引号保留)得到绿,再加这个改坏。`quoteInSessionKeyIsHandledWithoutFallback` 若在旧栈上失败而前两条通过:给它加 `@Disabled("旧栈现状:…")` 并写明失败时看到了几次检索、哪一次没有过滤条件,留给 Task 18 Step 1 处理**。若某次运行只在 `ModelWireBaselineTest.failureDecisionsTable` 失败、差异是某格的 `reason` 变成「上游模型服务返回 50x…」:那是 Task 8 Step 0 要修的已知不稳定(端口号里碰巧带 502/503/504/429),同一条命令重跑一次,两次的命令与结果都写进报告
 - [ ] **Step 3:Commit** `test(upgrade): 换栈护栏——向量召回隔离与旧格式向量记录`
 
 ### Task 8:PR-0 收尾
 
-**Files:** 无新增;可能修改 Task 1–7 的测试(只在查清原因之后)。
+**Files:**
+- Modify: `T/com/springclaw/service/ai/ModelWireBaselineTest.java`(Step 0:`decide()` 里两行的先后;Step 1:包住 `stall` 场景)
+- Modify: `T/com/springclaw/service/ai/ModelAccessTestSupport.java`(Step 1:加一个包内可见的小工具;它和两个测试类同在 `com.springclaw.service.ai` 包)
+- Modify: `T/com/springclaw/service/ai/ModelAccessGuardTest.java`(Step 1:包住 `stallLongerThanReadTimeoutEndsWithError`)
+- 可能修改 Task 1–7 的其它测试(只在查清原因之后)
+- Modify: `scripts/it.sh`(Step 3 补充:一次性 MySQL 的连接数上限 50 → 200)
 
-- [ ] **Step 1:自检一**——把 `M/service/ai/AiProviderRuntimeFactory.java` 的 `resolveApiPaths` 临时改成永远返回 `/v1/chat/completions`,跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: `baseUrlWithVersionSegmentOrTrailingSlashIsNotDuplicated` FAIL;还原后 PASS
-- [ ] **Step 2:全量回归**:`scripts/it.sh mvn -o -B -ntp verify`,Expected: BUILD SUCCESS、0 失败 0 错误;记下 Surefire 与 Failsafe 汇总里的用例数
-- [ ] **Step 3:Commit**(`git add` 设计文档、本计划、Task 1–7 的全部文件):`test(upgrade): 换栈护栏收尾——全量回归通过`
-- [ ] **Step 4:请用户点头后推送并开 PR-0**(标题「换栈前护栏(不改产品代码)」;正文列出新增用例、每条 `@Disabled` 的原因、Task 3 记录到的 `failure-decisions.json` 内容)。CI 由应用监控,不自行轮询
+- [ ] **Step 0:修 `ModelWireBaselineTest.decide()` 的不稳定**——现在是 `withPortPlaceholder(new ChatResponsePolicyService("").simplifyFailureReason(error.getMessage()))`:先简化失败原因,后把端口换成 `<port>`。`ChatResponsePolicyService.simplifyFailureReason`(`M/service/chat/impl/ChatResponsePolicyService.java:202` 起)按子串判 `"503"`、`"502"`、`"504"`、`"429"`,而报错文案里带着本机的临时端口号(49152–65535;按单个端口算约 3%,实际更高——macOS 顺序分配临时端口,落进 504x 一带时一次运行里的两个端口会一起中,Task 7 的 13 次完整运行里翻了 2 次);碰上时 `failure-decisions.json` 里 `connectRefused`、`stall` 两格的 `reason` 被改写成「上游模型服务返回 504，请求超时。」之类——比对模式偶发变红,记录模式会静默写坏基线(Task 7 的一次记录模式运行里实际发生过)。改成先换端口再简化:
+  ```java
+  error == null ? null : new ChatResponsePolicyService("").simplifyFailureReason(
+          withPortPlaceholder(error.getMessage()))
+  ```
+  Run: `mvn -o test -Dtest=ModelWireBaselineTest`,连跑 3 次。Expected: 3 次都 PASS,跑完 `git status` 为空(基线内容不变:换成 `<port>` 之后文案里没有端口号,简化结果与端口里不含这些数字时相同)。基线内容若变了,停下报告——不要改基线,不要在旧栈上重新记录。
+- [ ] **Step 1:压掉两处框架内部的读超时堆栈**——`ModelAccessGuardTest.stallLongerThanReadTimeoutEndsWithError` 与 `ModelWireBaselineTest.failureDecisionsTable` 的 `stall` 场景,每次运行都让 Spring AI 的 `MessageAggregator` 打 3 段 `ReadTimeoutException` 堆栈(这是 Part 0 新增用例必然触发的框架内部日志;主干的全量回归日志里没有)。在 `ModelAccessTestSupport` 里加一个包内可见的小工具:用 Logback 的 `Logger` 把 `org.springframework.ai.chat.model.MessageAggregator` 临时调到 OFF,`finally` 里恢复;两处测试用它包住触发超时的那一段。不新建全局日志配置,不动主干原有的 ERROR 行与 Reactor Netty 在 macOS 上的告警。Run: `mvn -o test -Dtest=ModelAccessGuardTest,ModelWireBaselineTest`。Expected: 两个类全过;输出里 `MessageAggregator` 0 行
+
+- [ ] **Step 2:自检一**——把 `M/service/ai/AiProviderRuntimeFactory.java` 的 `resolveApiPaths` 临时改成永远返回 `/v1/chat/completions`,跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: `baseUrlWithVersionSegmentOrTrailingSlashIsNotDuplicated` FAIL;还原后 PASS
+- [ ] **Step 3:全量回归**:`scripts/it.sh mvn -o -B -ntp verify`。Expected: BUILD SUCCESS、0 失败 0 错误;Surefire `Tests run: 1364, Failures: 0, Errors: 0, Skipped: 3`(3 条是 `ModelAccessGuardTest` 里等升级后启用的 `@Disabled`);Failsafe `Tests run: 41, Failures: 0, Errors: 0, Skipped: 2`(跳过的 2 条:`MemoryProviderEvaluationHarnessManualIT` 1 条、`VectorRecallIsolationIT` 的 `quoteInSessionKeyIsHandledWithoutFallback`;以实际为准,逐条列出并写明原因);日志里 `MessageAggregator` 0 行;` ERROR ` 行与主干对得上(主干 9 行,都是负向用例的预期日志或 Reactor Netty 在 macOS 上的告警),新增的每一行写明是哪条用例的预期日志;跑完 `git status` 只列出本任务改动的文件、无残留容器(`docker ps -a --filter name=springclaw-it-`)。数字对不上就查清原因写进交付记录,不要为了对数字改测试
+  - **补充(2026-12-30,Task 8 实现者上报全量回归失败后更正):先改 `scripts/it.sh`,再跑全量。** 它启动一次性 MySQL 的参数里有 `--max-connections=50`。整套测试里每个起 Spring 上下文的测试类各占一个 10 条连接的池(Hikari 的默认值,项目没改),上下文被 Spring 缓存到 JVM 退出才释放。主干 6 个池已经贴着上限(第 6 个池只拿到 MySQL 给 SUPER 用户的 1 个额外槽位,靠它是最后一个上下文才通过);本计划新增的 `AsyncChatConsumerRetryIT` 是第 7 个,轮到 `SpringToolInvokerIT` 时一条连接都拿不到——`Too many connections`,上下文起不来(`ToolRuntimeAspectInterceptionIT` 与它共用上下文配置,跟着报错)。把那一行改成 `--max-connections=200`(7 个上下文共 70 条,给后续任务留余量),并在它上方加一两行注释写明原因(与脚本头部的注释同一风格)。这是测试环境的参数,不是产品代码;CI 用的是同一个脚本,自动一致
+- [ ] **Step 4:Commit**(`git add` 只加本任务改动的文件——含 `scripts/it.sh`;没有改动就不提交):`test(upgrade): 换栈护栏收尾——全量回归通过`
+- [ ] **Step 5:交付记录**——除常规内容(改了什么 / 测试增删 / 没验证到的)外,附 PR-0 正文的素材:新增用例清单(按任务分组,每条一句话说明守的是什么)、每条 `@Disabled` 的原因与计划启用的任务、Task 7 测到的旧栈现状(向量召回的服务端过滤对带「:」「-」的键失效,见设计文档附录 A「现状实测」)、Task 3 记录到的 `failure-decisions.json` 内容、测试增删的逐条说明(设计文档 G4)、集成测试要用 `scripts/it.sh`(需要 Docker)来跑的说明,以及 `scripts/it.sh` 里 MySQL 连接数上限从 50 调到 200 的改动与原因(Step 3 补充)
+- [ ] **Step 6:全量回归通过后停下来,请用户点头后推送并开 PR-0**(标题「换栈前护栏(不改产品代码)」;正文 = Step 5 的素材)。CI 由应用监控,不自行轮询
 
 ---
 
@@ -444,7 +472,7 @@ public VectorStore openClawRedisVectorStore(EmbeddingModel embeddingModel, Redis
   - 两个契约测试:`new ObjectMapper()`。
   - `TokenCacheUsageExtractor:145`:`catch (JsonProcessingException | RuntimeException ex)` → `catch (RuntimeException ex)`。
   - 其余 `catch (JsonProcessingException` → `catch (JacksonException`。
-  - `UpgradeBaseline`:换 Jackson import,`newMapper()` 的正文换成 `JsonMapper.builder().build()`(删 `Jackson2ObjectMapperBuilder` 的 import);其余方法不动(Task 3 已限定只用两版都有的方法)。
+  - `UpgradeBaseline`:换 Jackson import,`newMapper()` 的正文换成新栈里与 Boot 4.2.1 注入的 `JsonMapper` 开关一致的那种构建写法(删 `Jackson2ObjectMapperBuilder` 的 import);其余方法不动(Task 3 已限定只用两版都有的方法)。新写法不能想当然:旧栈这里按「裸构建器就是 Boot 注入的 mapper」写过一次,实测差两个开关。升级后先用一次性小程序把候选写法与容器里注入的 `JsonMapper` 逐个开关、逐类样本对比(全部相同才可用),把结论写进交付记录。
   - 完成后检索:`grep -rn "com.fasterxml.jackson\." src --include='*.java'` 只剩 `com.fasterxml.jackson.annotation`。
 - [ ] **Step 3:Boot 包名**:`SystemHealthToolPack:5` → `org.springframework.boot.health.actuate.endpoint.HealthEndpoint`;`EmbeddingConfig:15` → `org.springframework.boot.data.redis.autoconfigure.DataRedisProperties`;测试里 `AutoConfigureMockMvc` → `org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc`。
 - [ ] **Step 4:模型接入层重写**
@@ -529,7 +557,7 @@ final class GuardedChatModel implements ChatModel {          // 包内可见
 1. 上游每个 `ChatResponse` 里只要有任意一代的 `getMetadata().getFinishReason()` 非空,就记「已收到结束原因」(2.1.1 的结束原因在 `ChatGenerationMetadata` 上,不在 `ChatResponseMetadata` 上)。上游正常结束而没记到,就以 `ModelStreamTruncatedException` 结束(已经发出去的片不收回)。
 2. 错误是 `OpenAIIoException` 或 `OpenAIInvalidDataException` 且有 cause 时,换成 `ModelCallException(原信息 + " (" + 最底层 cause 的简单类名 + ": " + 最底层 cause 的信息 + ")", 原错误)`;其它错误原样传出。原因:调用方(各引擎的 `doOnError`、`simplifyFailureReason`)只拿 `ex.getMessage()`,而 SDK 给的信息分不清是超时还是连不上——同步请求的连接失败与等响应头时读超时是「Request failed」,流式失败是「Stream failed」,响应体读不出来是「Error reading response」;真正的原因挂在 `cause` 上。
 
-- [ ] **Step 1:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: 路径、长流、停顿、连接被拒、429 带关键词、401、思考内容、缓存 token、200 非 JSON 这几条转绿;`gatewayErrorSwitchesToNextProvider`、`semanticRecallRunsOncePerRequestEvenWithToolCalls` 仍失败(第一条归 Task 11,第二条归 Task 13,本任务不修)。503 那条这时不转绿是预期之内:新 SDK 的报错文案是「503: upstream unavailable」,旧文案规则要的是 `http 503` 或 `service unavailable`,对不上;`TransientAiException` 也已删,要等 Task 11 按异常类型判断。200 非 JSON 那条转绿靠的是旧 `isTransportFailure` 里的 `IOException` 判断:`OpenAIInvalidDataException` 的 cause 是 Jackson 的 `JsonParseException`,它继承 `IOException`。把 `streamCutMidStreamMustFail` 的 `@Disabled` 去掉后它 FAIL(`completed` 是 true)**
+- [ ] **Step 1:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: 路径、长流、停顿、连接被拒、429 带关键词、401、思考内容、缓存 token、200 非 JSON 这几条转绿;`gatewayErrorSwitchesToNextProvider`、`semanticRecallRunsOncePerRequestEvenWithToolCalls` 仍失败(第一条归 Task 11,第二条归 Task 13,本任务不修)。503 那条这时不转绿是预期之内:新 SDK 的报错文案是「503: upstream unavailable」,旧文案规则要的是 `http 503` 或 `service unavailable`,对不上;`TransientAiException` 也已删,要等 Task 11 按异常类型判断。200 非 JSON 那条转绿靠的是旧 `isTransportFailure` 里的 `IOException` 判断:`OpenAIInvalidDataException` 的 cause 是 Jackson 的 `JsonParseException`,它继承 `IOException`。把 `streamCutMidStreamMustFail` 和 `cachedPromptTokensAreReported` 的 `@Disabled` 去掉后:前者 FAIL(`completed` 是 true),后者应当 PASS——它通过是一处行为变化(旧栈读不到缓存命中的 token 数,`hitTokens` 恒为 null),要在交付记录里单列「行为变化」写明;不通过就保留 `@Disabled` 并如实报告,不要为了转绿去改生产代码**
 - [ ] **Step 2:写 `GuardedChatModelTest`**(用一个按脚本返回 `Flux<ChatResponse>` 的假 `ChatModel`,不连网络;`Probe` 用 `ModelAccessTestSupport.probe`)
 
 ```java
@@ -598,17 +626,17 @@ plainRuntimeErrorIsNotTransportFailure()        // new IllegalStateException("x"
 - [ ] **Step 3:跑 `mvn -o test -Dtest='ModelAccessGuardTest,ModelTransportGuardServiceTest'`,Expected: `ModelTransportGuardServiceTest` 全过;`ModelAccessGuardTest` 除 `semanticRecallRunsOncePerRequestEvenWithToolCalls`(Task 13)外全过——`nonJsonSuccessResponseMustSwitch`、`rateLimitWithoutKeywordsMustSwitch`、`gatewayErrorSwitchesToNextProvider`、`stallLongerThanReadTimeoutEndsWithError` 都在内**
 - [ ] **Step 4:改 `simplifyFailureReason`,在 `ChatResponsePolicyServiceTest` 补 `timeoutVariantsMapToTimeoutText()`(现有文案规则不用改也能用:SDK 的报错文案固定是「<状态码>: <上游 message>」,所以 `429`、`503` 规则照旧匹配,新增的 `401`/`403` 规则也按状态码匹配。入参 → 期望:`"timeout"`、`"Stream failed (SocketTimeoutException: timeout)"`、`"Request failed (SocketTimeoutException: timeout)"`、`"connect timed out"` → 超时;`"Request failed (ConnectException: Failed to connect to /127.0.0.1:5)"`、`"Failed to connect to /127.0.0.1:5"` → 连接不上;`"Error reading response"`、`"Error reading response (JsonParseException: Unrecognized token 'not')"` → 无法解析;`"401: invalid api key"`、`"403: forbidden"` → 密钥文案)**
 - [ ] **Step 5:自检**——把 `isTransportFailure` 临时退回只看文案:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,`rateLimitWithoutKeywordsMustSwitch`、`gatewayErrorSwitchesToNextProvider` 与 `nonJsonSuccessResponseMustSwitch` 必须失败(`nonJsonSuccessResponseMustSwitch` 平时靠第 2 条里的 `IOException` 类型判断通过,它的文案「Error reading response」里没有任何关键词);还原
-- [ ] **Step 6:失败决策基线**:先把 `TR/upgrade-baseline/failure-decisions.json` 另存到 `/tmp/sc-upgrade/failure-decisions.old.json`;跑 `mvn -o test -Dtest=ModelWireBaselineTest -Dspringclaw.baseline.record=true`;新旧两份逐格对比。`errorType` 每行都会变(异常换了类型),不算。其余只允许下表「与旧基线不同的格子」一列里的变化,出现表外的变化就查清原因再继续:
+- [ ] **Step 6:失败决策基线**:先把 `TR/upgrade-baseline/failure-decisions.json` 另存到 `/tmp/sc-upgrade/failure-decisions.old.json`;跑 `mvn -o test -Dtest=ModelWireBaselineTest -Dspringclaw.baseline.record=true`;新旧两份逐格对比(`reason` 里的端口号在旧基线里是占位符 `<port>`,见 Task 3)。`errorType` 每行都会变(异常换了类型),不算。其余只允许下表「与旧基线不同的格子」一列里的变化,出现表外的变化就查清原因再继续:
 
 | 键 | 升级后应有 | 允许与旧基线不同的格子 |
 |---|---|---|
-| `connectRefused` | transportFailure true、coolsDown true、reason「连接不上上游模型服务。」 | coolsDown、reason(旧栈把它伪装成读超时,所以不冷却;新栈报的是真实的连接失败) |
+| `connectRefused` | transportFailure true、coolsDown true、reason「连接不上上游模型服务。」 | reason(旧栈是 `I/O error on POST request for "http://127.0.0.1:<port>/v1/chat/completions": Connection refused`;transportFailure 与 coolsDown 旧栈就是 true,不应当变) |
 | `stall` | completed false、transportFailure true、coolsDown false、reason 超时文案 | transportFailure;reason 若也变了,只能是变成超时文案 |
 | `http429WithKeyword` | transportFailure true、coolsDown true、reason 限流文案 | 无 |
 | `http429WithoutKeyword` | transportFailure true、coolsDown true、reason 限流文案 | transportFailure、coolsDown |
 | `http503` | transportFailure true、coolsDown true | 无 |
 | `http401` | transportFailure false、coolsDown false、reason 密钥文案 | reason |
-| `nonJson200` | completed false、transportFailure true、coolsDown true、reason「上游模型服务返回了无法解析的内容。」 | reason(旧栈是 Jackson 原始报错原文透传) |
+| `nonJson200` | completed false、transportFailure true、coolsDown true、reason「上游模型服务返回了无法解析的内容。」 | reason(旧栈原样透传的是 RestClient 外层异常的文案 `Error while extracting response for type […OpenAiApi$ChatCompletion] and content type [application/json]`;Jackson 的报错在 cause 里,没有进 reason) |
 | `streamCut` | completed false、transportFailure true、coolsDown false、reason「上游模型服务连接中断。」 | completed、transportFailure、reason |
 
   变化了的格子写进交付记录与 PR 描述(都是失败识别的修正,不是回归)。再跑比对模式 `mvn -o test -Dtest=ModelWireBaselineTest`,Expected: PASS
@@ -626,7 +654,7 @@ plainRuntimeErrorIsNotTransportFailure()        // new IllegalStateException("x"
   - 报错是 `FAIL_ON_TRAILING_TOKENS` 或 `FAIL_ON_NULL_FOR_PRIMITIVES`:注入的 mapper 加 `spring.jackson.deserialization.fail-on-trailing-tokens: false` / `fail-on-null-for-primitives: false`(按 R4,PR 里写明是哪条基线逼出来的);手写的 `new ObjectMapper()` 只在确有需要的那个调用点换成 `JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build()`。
   - 其它差异(字段增删、类型变、文案变):都是真问题,查到根因再改,不许改基线。
 - [ ] **Step 2:出「手写 mapper 结论表」**:对 Jackson 迁移涉及的每个手写 mapper(主代码约 16 个文件),各写一行——它读写的是什么、有没有 java.time / 枚举 / 原始类型字段、受不受默认值翻转影响、做了什么处理;写进 PR 描述
-- [ ] **Step 3:RabbitMQ 两种转换器的线格式是否一致,以 `rabbit-message-*` 两份基线为准**。头或体有差异:新旧两个方向各补一条互读测试(把基线里的旧消息喂给新转换器的 `fromMessage`;把新转换器写出的消息喂给 `Jackson2JsonMessageConverter` 的只在旧栈临时工作区里跑,做法同 Task 17 Step 4),并在 PR 里写明上线时怎么处理队列里的在途消息(默认:排空后再切)
+- [ ] **Step 3:RabbitMQ 两种转换器的线格式是否一致,以 `rabbit-message-*` 两份基线为准**。头、`contentType` 或体有差异:新旧两个方向各补一条互读测试(把基线里的旧消息喂给新转换器的 `fromMessage`;把新转换器写出的消息喂给 `Jackson2JsonMessageConverter` 的只在旧栈临时工作区里跑,做法同 Task 17 Step 4),并在 PR 里写明上线时怎么处理队列里的在途消息(默认:排空后再切)
 - [ ] **Step 4:跑 `mvn -o test -Dtest=PersistedJsonShapeBaselineTest`,Expected: 全过**
 - [ ] **Step 5:Commit** `fix(upgrade): 持久化 JSON 形状与升级前一致`
 
@@ -685,8 +713,11 @@ syncReplyKeepsReasoningOutOfLaterRequestsAndLedger()     // POST /api/chat/send:
 **Files:**
 - Modify: 13 个 `@SpringBootTest` 类里还没转绿的(逐个:`T/` 下检索 `@SpringBootTest`)
 - Modify: Task 2–7 的护栏测试(只在 Task 9 的签名改动尚未覆盖到时)
+- Modify: `T/com/springclaw/testsupport/UpgradeBaseline.java`(加一个带目录参数的重载)
+- Create(记录模式生成):`TR/upgrade-baseline/after-upgrade/redis-vector-record.json`
 
 - [ ] **Step 1:逐个跑全部 `*IT` 类**(`T/` 下检索文件名以 `IT.java` 结尾的类,原有的加本计划新增的;`scripts/it.sh mvn -o verify -Dit.test=<类名>`),把失败按原因归类:(a)包名或 API 改名;(b)默认值变化(测试自身的序列化写法);(c)产品行为变化;(d)三方依赖与 Boot 4 不兼容(Redisson、XXL-JOB、飞书 SDK)。(a)(b) 直接修测试;(c) 先确认是设计文档允许的变化,不是就停下来查;(d) 按「最小必要升级」只升过不了的那一个、升到能搭配的最低版本,并在交付记录里写明。会起 Spring 上下文、但类名以 `Test` 结尾的 5 个类归 Surefire 管,逐个用 `scripts/it.sh mvn -o test -Dtest=<类名>` 跑,失败同样按上面的原因归类:`ToolInvocationProposalRepositoryTest`、`WorkspaceFencingTokenAllocatorTest`、`WorkspaceMutationLeaseConcurrencyTest`、`WorkspaceMutationLeaseRepositoryTest`、`ExternalServiceGuardTest`
+  - 已知会红、处理方式已定的一个:`VectorRecallIsolationIT.oldStackVectorRecordIsRecordedForUpgrade`。2.1.1 的 `RedisVectorStore.doAdd` 在余弦距离(默认)下写入前会归一化向量(设计文档 R7;2026-12-30 读 2.1.1 的字节码确认,1.1.2 没有这一步),固定向量 `[0.2, 0.2, 0.2, 0.2]` 写进去成了 `[0.5, 0.5, 0.5, 0.5]`,与根目录那份旧栈记的基线不一致。这是设计文档写明的变化,不属于要停下来查的 (c)。处理:① 给 `UpgradeBaseline` 加重载 `assertEqualsToBaseline(String directory, String name, String actual)`,原来的两参方法转调它(目录照旧取系统属性);② 这条用例改名为 `vectorRecordIsRecorded()`,比对 `after-upgrade` 目录;③ 记录一次:`scripts/it.sh mvn -o test -Dtest=VectorRecallIsolationIT -Dspringclaw.baseline.dir=after-upgrade -Dspringclaw.baseline.record=true`,Expected: `git status --porcelain` 里只多出 `TR/upgrade-baseline/after-upgrade/redis-vector-record.json` 一个未跟踪文件,根目录基线零改动;④ 把它和根目录那份 `diff`,不同的只有 `embedding` 的四个值,多出别的差异就停下来查;⑤ 再去掉 `-Dspringclaw.baseline.record=true` 与 `-Dspringclaw.baseline.dir=after-upgrade` 跑 ③ 的命令,Expected: PASS。根目录那份不要动——Task 18 靠它取旧栈写的记录
 - [ ] **Step 2:全量回归**:`scripts/it.sh mvn -o -B -ntp verify`,Expected: BUILD SUCCESS、0 失败 0 错误;`RedisShortTermMemoryStoreTest`、`ShortTermMemoryRecoveryServiceTest`、`VectorRecallIsolationIT` 在 `scripts/it.sh` 下确实执行了(不在 Skipped 里)。对照 Task 8 记下的用例数,逐条写明增删(G4)
 - [ ] **Step 3:Commit** `test(upgrade): 集成测试迁到 Boot 4 与 Spring AI 2.1.1`
 - [ ] **Step 4:请用户点头后推送并开 PR-1**(标题「升到 Spring Boot 4.2.1 + Spring AI 2.1.1 + Jackson 3」;正文:依赖与配置键清单、请求体差异清单(Task 10 Step 6)、失败决策基线变化的格子(Task 11 Step 6)、手写 mapper 结论表、测试增删、已知变化)。之后的 Task 16–18 往同一个 PR 追加提交;CI 由应用监控,不自行轮询
@@ -731,18 +762,18 @@ syncReplyKeepsReasoningOutOfLaterRequestsAndLedger()     // POST /api/chat/send:
 | `run-state`、`run-event` | `MySqlRunLifecycleStore`(`JdbcTemplate` 用 Mockito 替身):`query(String, RowMapper, Object…)` 与 `query(String, ResultSetExtractor, Object…)` 的替身把一个 `getString("state_json")` / `getString("event_json")` 返回基线 JSON 的 `ResultSet` 替身交给入参里的 mapper / extractor → `findByRunId(…)`、`findEventsByRunId(…)` | `status`、`eventType` 等于期望值 |
 | `async-chat-result` | `AsyncChatResultStore.find(…)`(`ObjectProvider<RedissonClient>`、`RedissonClient`、`RBucket` 用替身,`RBucket.get()` 返回基线 JSON) | `answer()`、`status()`、`userId()` 等于期望值 |
 | `redis-short-term-memory` | `RedisShortTermMemoryStore.readRecent(scope, 5)`(`RScript.eval` 的替身返回 `List.of(基线 JSON)`) | 返回 1 条,`eventKey()`、`content()` 等于期望值 |
-| `rabbit-message-async-request`、`rabbit-message-async-result` | `new RabbitMQConfig().rabbitMessageConverter().fromMessage(用基线里的头与体还原的 `Message`)` | 对象类型与字段等于期望值 |
+| `rabbit-message-async-request`、`rabbit-message-async-result` | `new RabbitMQConfig().rabbitMessageConverter().fromMessage(用基线里的头、`contentType` 与体还原的 `Message`)` | 对象类型与字段等于期望值 |
 | `tool-audit-payload` | `UpgradeBaseline.newMapper().readTree(json)`(只有写路径,读的一方是前端或人) | 根节点是对象;`schema` == "springclaw.tool-audit.v1"、`eventType` == "tool.invoke",`toolName`、`status`、`normalizedStatus`、`phase`、`detail`、`sessionKey`、`channel`、`userId`、`requestId` 等于期望值 |
 | `tool-invocation-snapshot` | 同上 | 根节点是数组(入参列表),长度等于期望值(入参的个数) |
 | `workspace-tool-result` | 同上 | 根节点是对象;`schema` == "springclaw.tool-execution-result.v1",`proposalId`、`toolName`、`fencingToken` 等于期望值,`success` == true、`resultTruncated` == false,`result` 取 `canonicalJson` 后等于期望值 |
 
 ```java
 readsEverythingTheOlderStackWrote()     // 对 PERSISTED 里的 11 个基线名逐个执行 readBaseline("", 名字)
-readsEverythingTheNewerStackWrote()     // assumeTrue(!baselineNames("after-upgrade").isEmpty());对 PERSISTED 里的 11 个基线名逐个执行 readBaseline("after-upgrade", 名字)
+readsEverythingTheNewerStackWrote()     // assumeTrue(baselineNames("after-upgrade").containsAll(PERSISTED));对 PERSISTED 里的 11 个基线名逐个执行 readBaseline("after-upgrade", 名字)
 ```
 
-- [ ] **Step 2:跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: `readsEverythingTheOlderStackWrote` PASS(`after-upgrade` 目录此时不存在,第二个用例跳过)。哪份读不出,就是 Task 12 没抓到的真问题,修到读得出**
-- [ ] **Step 3:记录升级后写出的内容**:跑 `mvn -o test -Dtest='PersistedJsonShapeBaselineTest,PersistedJsonCompatibilityTest' -Dspringclaw.baseline.dir=after-upgrade -Dspringclaw.baseline.record=true`,Expected: `TR/upgrade-baseline/after-upgrade/` 下生成 11 份,根目录那 11 份没有变化(`git status` 里不出现)。`diff -r` 两个目录:不同的只应是 Task 12 Step 3 已说明的 RabbitMQ 线格式(如有),出现别的差异回到 Task 12 查。再跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: 两个用例都 PASS
+- [ ] **Step 2:跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: `readsEverythingTheOlderStackWrote` PASS(此时 `after-upgrade/` 里只有 Task 14 记的 `redis-vector-record`,11 份持久化基线还没记,第二个用例跳过)。哪份读不出,就是 Task 12 没抓到的真问题,修到读得出**
+- [ ] **Step 3:记录升级后写出的内容**:跑 `mvn -o test -Dtest='PersistedJsonShapeBaselineTest,PersistedJsonCompatibilityTest' -Dspringclaw.baseline.dir=after-upgrade -Dspringclaw.baseline.record=true`,Expected: `TR/upgrade-baseline/after-upgrade/` 下新生成 11 份(Task 14 记的 `redis-vector-record.json` 已在,共 12 份),根目录那 11 份没有变化(`git status` 里不出现)。`diff -r` 两个目录:不同的只应是 Task 12 Step 3 已说明的 RabbitMQ 线格式(如有),外加只在新目录里的 `redis-vector-record.json`(Task 14 Step 1);出现别的差异回到 Task 12 查。再跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: 两个用例都 PASS
 - [ ] **Step 4:在旧栈上验证「旧读新」**:`mkdir -p /tmp/sc-upgrade-old && git archive <PR-0 的最后一个提交> | tar -x -C /tmp/sc-upgrade-old`(只是导出一份文件,不登记任何 git 状态);把 `PersistedJsonCompatibilityTest.java` 和 `TR/upgrade-baseline/` 整个目录拷进去(不提交);在那里跑 `mvn -o test -Dtest=PersistedJsonCompatibilityTest`,Expected: 两个用例都 PASS(旧栈的 Jackson 2 与旧转换器读得出新栈写的内容)。不通过的那份,查清是哪个字段,回到 Task 12 处理
 - [ ] **Step 5:删除 `/tmp/sc-upgrade-old`;Commit** `test(upgrade): 持久化 JSON 新旧版本互读`
 
@@ -752,8 +783,13 @@ readsEverythingTheNewerStackWrote()     // assumeTrue(!baselineNames("after-upgr
 - Modify: `T/com/springclaw/service/memory/VectorRecallIsolationIT.java`
 - Create(只在 Step 2 不通过时):`docs/runbooks/vector-index-rebuild.md`
 
-- [ ] **Step 1:启用 `quoteInSessionKeyIsHandledWithoutFallback`**(Task 7 若给它加了 `@Disabled` 就去掉),跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT`,Expected: 已有用例全过
-- [ ] **Step 2:加 `recordWrittenByOldStackIsRecalled()`**:从 `UpgradeBaseline.baselineResource("", "redis-vector-record")` 取出 `key` 与 `rdb`,`client.restore(key, 0, Base64 解码后的字节)`,再用同一个索引与前缀建 `VectorMemoryService`;断言 `recallBySession("baseline-session", "基线", 5)` 里有 `id` 等于 `baseline-doc` 的文档。跑同一个命令,Expected: PASS(两版的键、字段、建索引语句一致;旧记录里的向量没有归一化,新版本查询前会归一化,余弦距离不受影响)
+- [ ] **Step 1:处理第三条 `quoteInSessionKeyIsHandledWithoutFallback`——把升级修好的一半钉成绿的,没修好的一半如实留着**。跑 `scripts/it.sh mvn -o verify -Dit.test=VectorRecallIsolationIT`。背景(2026-12-30 核实,详见设计文档附录 A「现状实测」):2.1.1 的 `RedisFilterExpressionConverter.escapeTagValue` 转义 `$ ' ( ) * - [ \ ] { | }`,不含「:」,而 RediSearch 的裸标签词里「:」必须转义。所以升级后 `userId` 那次召回(`user-o'neil`)不再退回,`sessionKey` 那次(`feishu:ou_o'neil`)仍报 `Syntax error`、仍退回,第三条原样启用仍是红的。做法:
+  1. 新增 `dashAndQuoteInUserIdIsHandledWithoutFallback()`:`clearInvocations(observed)`;`memoryService.recallByUser("user-o'neil", "过敏", 5)`;`verify(observed, times(1)).similaritySearch(ArgumentCaptor<SearchRequest>)`,捕获到的请求 `getFilterExpression()` 非空;`runtimeStatus().vectorFailureCount()` 为 0。Expected: PASS(旧栈上这种写法是红的——`userId` 里的「-」让过滤检索报 `Syntax error`)。
+  2. 第三条临时去掉 `@Disabled` 跑一次,Expected: FAIL(`sessionKey` 那次 2 次检索、`userId` 那次 1 次,共 3 次,与断言的 2 次不符;失败原文记进交付记录)。然后继续留着 `@Disabled`,原因改成:「升级后仍红:2.1.1 的 `escapeTagValue` 转义 `$ ' ( ) * - [ \ ] { | }`,不含「:」,而 RediSearch 的裸标签词里「:」必须转义——带「:」的会话键(飞书会话键都是)的服务端过滤仍报 `JedisDataException: Syntax error`、仍退回,靠取回后的逐条比对保证隔离。修法见设计文档附录 A「现状实测」,修好后启用」。
+  3. 对新增的那一条做「模拟退回」的故意改坏(凡是 `getFilterExpression() != null` 的 `similaritySearch` 都抛 `IllegalStateException`),Expected: 新增的那一条 FAIL,还原后 PASS。
+  4. 类头 Javadoc 里「单引号不触发降级」那句与实测不符,按实测改掉;第四条(Task 14 已改名为 `vectorRecordIsRecorded`)里 `Map.of("key", key, "json", client.jsonGet(key))` 之前先断言 `jsonGet` 的结果非空,免得键不存在时先抛 `NullPointerException`、看不出是「与基线不一致」。
+  Expected: 除第三条外全过
+- [ ] **Step 2:加 `recordWrittenByOldStackIsRecalled()`**:从 `UpgradeBaseline.baselineResource("", "redis-vector-record")` 用 `UpgradeBaseline.newMapper().readValue(文本, Map.class)` 取出 `key` 与 `json`,`client.jsonSetWithEscape(key, Path2.of("$"), json 那一部分)`,再用同一个索引与前缀建 `VectorMemoryService`;断言 `recallBySession("baseline-session", "基线", 5)` 里有 `id` 等于 `baseline-doc` 的文档。跑同一个命令,Expected: PASS(两版的键、字段、建索引语句一致;旧记录里的向量没有归一化,新版本查询前会归一化,余弦距离不受影响)
 - [ ] **Step 3:不通过时**:按 R7 写重建步骤到 `docs/runbooks/vector-index-rebuild.md`(以代码里实际的写入入口为准;写明重建会产生一次嵌入调用),并告知用户;不擅自重建任何索引
 - [ ] **Step 4:Commit** `test(upgrade): 旧版本写入的向量记录新版本能召回`
 
@@ -922,7 +958,7 @@ deepSeekThinkingBehaviourIsRecorded()               // 配置了 DEEPSEEK 时:�
 | R4 Jackson 3 默认值 | Task 4;Task 12 |
 | R5 持久化 JSON 新旧互读 | Task 4;Task 12;Task 17 |
 | R6 Flyway 11 → 12 | Task 19 |
-| R7 向量索引格式 | Task 7;Task 18 |
+| R7 向量索引格式 | Task 7;Task 14(记录内容的那份基线换成新栈写的);Task 18 |
 | R8 Spring AI 行为变化 | Task 13(含 Step 8 的三项核对);Task 10 Step 6;Task 14 |
 | R9 思考内容回传 | Task 2;Task 9 Step 4;Task 13 Step 5–6;Task 23 |
 | R10 三方依赖兼容 | Task 9 Step 7;Task 14 Step 1 的 (d) 类 |

@@ -1,0 +1,1 @@
+{"channel":"api","detail":"北京晴 28C","eventType":"tool.invoke","normalizedStatus":"success","phase":"ACT-1","requestId":"req-1","schema":"springclaw.tool-audit.v1","sessionKey":"s1","status":"SUCCESS","summary":"tool=WeatherToolPack.currentWeather, status=SUCCESS, phase=ACT-1, detail=北京晴 28C","toolName":"WeatherToolPack.currentWeather","toolset":"WeatherToolPack","userId":"u1"}

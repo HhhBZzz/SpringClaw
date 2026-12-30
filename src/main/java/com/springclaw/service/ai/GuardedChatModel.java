@@ -61,7 +61,7 @@ final class GuardedChatModel implements ChatModel {
                 .anyMatch(generation -> generation.getMetadata().getFinishReason() != null);
     }
 
-    /** 规则 2:取 cause 链上第一个带文案的 cause——读超时的链可能是 SocketTimeoutException → SocketException("Socket closed"),取最底层会把超时写成套接字被关闭。 */
+    /** 取 cause 链上第一个带文案的 cause——读超时的链可能是 SocketTimeoutException → SocketException("Socket closed"),取最底层会把超时写成套接字被关闭。 */
     private static RuntimeException withRootCause(OpenAIException error) {
         if (!(error instanceof OpenAIIoException || error instanceof OpenAIInvalidDataException)) {
             return error;

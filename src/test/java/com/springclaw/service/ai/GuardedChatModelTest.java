@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
  * 换栈护栏:{@link GuardedChatModel} 的两条规则——流在收到结束原因前断开要以错误结束;
- * SDK 的 IO 类错误要把最底层 cause 带进信息。用按脚本应答的假 ChatModel 驱动,不连网络。
+ * SDK 的 IO 类错误要把 cause 链上第一个有文案的 cause 带进信息。用按脚本应答的假 ChatModel 驱动,不连网络。
  */
 class GuardedChatModelTest {
 

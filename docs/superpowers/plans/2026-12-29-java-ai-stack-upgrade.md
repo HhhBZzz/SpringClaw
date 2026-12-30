@@ -43,7 +43,7 @@
 ## 通用约定
 
 - 路径缩写:`M/` = `src/main/java/com/springclaw/`,`T/` = `src/test/java/com/springclaw/`,`R/` = `src/main/resources/`,`TR/` = `src/test/resources/`。
-- 基线工具(Task 3 起可用):`UpgradeBaseline`(包 `com.springclaw.testsupport`)。加 `-Dspringclaw.baseline.record=true` 是记录模式(写基线文件并通过);不加是比对模式(缺文件或内容不同即失败)。`-Dspringclaw.baseline.dir=<子目录>` 指定读写 `TR/upgrade-baseline/` 下的哪个子目录,不给就是根目录。基线文件随代码提交:根目录下的是旧栈写的内容,只许在旧栈上记录;`after-upgrade/` 下的是新栈写的(Task 14 记向量记录 1 份,Task 17 记 11 份)。
+- 基线工具(Task 3 起可用):`UpgradeBaseline`(包 `com.springclaw.testsupport`)。加 `-Dspringclaw.baseline.record=true` 是记录模式(写基线文件并通过);不加是比对模式(缺文件或内容不同即失败)。`-Dspringclaw.baseline.dir=<子目录>` 指定读写 `TR/upgrade-baseline/` 下的哪个子目录,不给就是根目录。基线文件随代码提交:根目录下的是旧栈写的内容,只许在旧栈上记录——唯一例外是 `ModelWireBaselineTest` 的 4 份(`chat-request-body`、`embedding-request-body`、`failure-decisions`、`bean-output-converter-format`):它们记的是线格式,由计划指定的新栈步骤(Task 10 Step 6、Task 11 Step 6、Task 13 Step 7)在与旧基线逐项对照之后重新记录;`after-upgrade/` 下的是新栈写的(Task 14 记向量记录 1 份,Task 17 记 11 份)。
 - 「故意改坏」自检:改坏 → 跑指定测试、必须失败 → 还原(`git diff` 确认还原干净)→ 再跑通过。结果写进交付记录。
 - 提交:每个任务末尾一次提交,`git add` 只加本任务列出的文件;提交说明用中文,前缀沿用仓库习惯(`test(...)`、`build(...)`、`fix(...)`、`refactor(...)`、`docs(...)`),结尾一行 `Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>`。
 - 交付记录:每个任务结束时写一段「改了什么 / 测试增删 / 没验证到的」,攒起来给 PR 描述用(G4 要求测试增删逐条说明)。

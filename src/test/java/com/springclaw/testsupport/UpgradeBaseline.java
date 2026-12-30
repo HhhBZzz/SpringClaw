@@ -94,7 +94,11 @@ public final class UpgradeBaseline {
     }
 
     public static void assertEqualsToBaseline(String name, String actual) {
-        Path file = baselineFile(directory(), name);
+        assertEqualsToBaseline(directory(), name, actual);
+    }
+
+    public static void assertEqualsToBaseline(String directory, String name, String actual) {
+        Path file = baselineFile(directory, name);
         if (Boolean.parseBoolean(System.getProperty(RECORD_PROPERTY))) {
             write(file, actual);
             return;

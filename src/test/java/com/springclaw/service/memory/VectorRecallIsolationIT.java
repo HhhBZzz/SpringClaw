@@ -126,11 +126,11 @@ class VectorRecallIsolationIT {
     }
 
     @Test
-    void oldStackVectorRecordIsRecordedForUpgrade() {
+    void vectorRecordIsRecorded() {
         store.add(List.of(document("baseline-doc", "基线向量记录", "baseline-session", "baseline-user")));
 
         String key = PREFIX + "baseline-doc";
-        UpgradeBaseline.assertEqualsToBaseline("redis-vector-record", UpgradeBaseline.canonicalJson(
+        UpgradeBaseline.assertEqualsToBaseline("after-upgrade", "redis-vector-record", UpgradeBaseline.canonicalJson(
                 Map.of("key", key, "json", client.jsonGet(key))));
     }
 

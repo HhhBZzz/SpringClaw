@@ -172,6 +172,15 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test-classic</artifactId>
             <scope>test</scope>
+            <exclusions>
+                <!-- spring-boot-test-classic-modules 拉进的测试类路径依赖,其 AutoConfigureMockMvc.imports 列了
+                     spring-boot-security 里的 4 个自动配置类;项目不用 Spring Security(类路径上没有那个 jar),
+                     MockMvc 测试的上下文因读不到这些元数据而起不来。只排除测试类路径,不影响主类路径。 -->
+                <exclusion>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-security-test</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
     </dependencies>
 

@@ -15,7 +15,9 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import reactor.core.publisher.Flux;
 
+import java.io.IOException;
 import java.net.ConnectException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.List;
 
@@ -98,6 +100,35 @@ class GuardedChatModelTest {
         assertThat(probe.error()).isInstanceOf(ModelCallException.class);
         assertThat(probe.error().getMessage()).contains("timeout").contains("SocketTimeoutException");
         assertThat(probe.error().getCause()).isSameAs(failure);
+    }
+
+    @Test
+    void ioFailureMessageKeepsTimeoutOverDeeperSocketClosed() throws InterruptedException {
+        // SocketTimeoutException 没有 (String, Throwable) 构造器,深层 cause 只能这样挂
+        SocketTimeoutException timeout = new SocketTimeoutException("timeout");
+        timeout.initCause(new SocketException("Socket closed"));
+        OpenAIIoException failure = new OpenAIIoException("Stream failed", timeout);
+        GuardedChatModel model = new GuardedChatModel(streaming(Flux.error(failure)));
+
+        Probe<ChatResponse> probe = probe(model.stream(PROMPT));
+
+        assertThat(probe.error()).isInstanceOf(ModelCallException.class);
+        assertThat(probe.error().getMessage())
+                .contains("SocketTimeoutException")
+                .contains("timeout")
+                .doesNotContain("Socket closed");
+    }
+
+    @Test
+    void ioFailureMessageSkipsCauseWithoutMessage() throws InterruptedException {
+        OpenAIIoException failure =
+                new OpenAIIoException("Stream failed", new IOException(new ConnectException("Connection refused")));
+        GuardedChatModel model = new GuardedChatModel(streaming(Flux.error(failure)));
+
+        Probe<ChatResponse> probe = probe(model.stream(PROMPT));
+
+        assertThat(probe.error()).isInstanceOf(ModelCallException.class);
+        assertThat(probe.error().getMessage()).contains("ConnectException").contains("Connection refused");
     }
 
     @Test

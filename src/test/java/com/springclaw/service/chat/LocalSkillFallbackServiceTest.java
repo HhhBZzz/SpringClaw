@@ -1,6 +1,6 @@
 package com.springclaw.service.chat;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.config.ai.SpringClawAiProperties;
 import com.springclaw.service.ai.AiProviderService;
 import com.springclaw.service.ai.AiProviderStateService;
@@ -22,12 +22,6 @@ import com.springclaw.tool.pack.WorkspaceSearchToolPack;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.ai.model.tool.ToolCallingManager;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.retry.support.RetryTemplate;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -1062,12 +1056,6 @@ class LocalSkillFallbackServiceTest {
         properties.getProviders().getDeepSeek().setModels(List.of("deepseek-v4-pro"));
         properties.setActiveProvider("primary");
 
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("restClientBuilder", RestClient.builder());
-        beanFactory.addBean("webClientBuilder", WebClient.builder());
-        ObjectProvider<RestClient.Builder> restProvider = beanFactory.getBeanProvider(RestClient.Builder.class);
-        ObjectProvider<WebClient.Builder> webProvider = beanFactory.getBeanProvider(WebClient.Builder.class);
-        RetryTemplate retryTemplate = RetryTemplate.builder().maxAttempts(1).build();
         AiProviderStateService stateService = mock(AiProviderStateService.class);
         when(stateService.resolvePreferredProvider("primary")).thenReturn("primary");
         when(stateService.resolvePreferredModel(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
@@ -1076,11 +1064,8 @@ class LocalSkillFallbackServiceTest {
         return new AiProviderService(
                 properties,
                 stateService,
-                mock(ToolCallingManager.class),
-                retryTemplate,
                 ObservationRegistry.NOOP,
-                restProvider,
-                webProvider
+                key -> ""
         );
     }
 

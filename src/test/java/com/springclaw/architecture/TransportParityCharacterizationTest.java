@@ -1,6 +1,6 @@
 package com.springclaw.architecture;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.config.websocket.WebSocketConfig;
 import com.springclaw.controller.ChatController;
 import com.springclaw.dto.chat.ChatRequest;

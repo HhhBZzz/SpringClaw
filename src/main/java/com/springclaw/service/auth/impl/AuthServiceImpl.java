@@ -1,6 +1,6 @@
 package com.springclaw.service.auth.impl;
 
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.domain.entity.UserAccount;
 import com.springclaw.mapper.UserAccountMapper;

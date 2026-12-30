@@ -197,7 +197,7 @@ public class LocalSkillFallbackService {
                 "python3",
                 8,
                 3000,
-                new com.fasterxml.jackson.databind.ObjectMapper()
+                new tools.jackson.databind.ObjectMapper()
         );
     }
 

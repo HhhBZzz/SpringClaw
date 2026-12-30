@@ -5,7 +5,7 @@ import com.springclaw.strategy.channel.factory.ChannelAdapterFactory;
 import com.springclaw.strategy.channel.impl.FeishuChannelAdapter;
 import com.springclaw.strategy.channel.impl.TelegramChannelAdapter;
 import com.springclaw.strategy.channel.impl.WechatChannelAdapter;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 

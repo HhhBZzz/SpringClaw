@@ -1,7 +1,8 @@
 package com.springclaw.service.ai;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.springclaw.config.ai.EmbeddingConfig;
+import com.springclaw.config.ai.SpringClawAiProperties;
 import com.springclaw.config.ai.SpringClawEmbeddingProperties;
 import com.springclaw.service.ai.ModelAccessTestSupport.Probe;
 import com.springclaw.service.ai.ModelAccessTestSupport.TwoProviders;
@@ -12,11 +13,10 @@ import com.springclaw.testsupport.ScriptedModelServer.RecordedRequest;
 import com.springclaw.testsupport.ScriptedModelServer.Reply;
 import com.springclaw.testsupport.ScriptedModelServer.StreamPiece;
 import com.springclaw.testsupport.UpgradeBaseline;
+import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.embedding.EmbeddingModel;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.web.client.RestClient;
 
 import java.net.ServerSocket;
 import java.util.LinkedHashMap;
@@ -37,7 +37,6 @@ import static com.springclaw.testsupport.ScriptedModelServer.failure;
 import static com.springclaw.testsupport.ScriptedModelServer.streamCut;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
-import static org.mockito.Mockito.mock;
 
 /**
  * 换栈护栏:模型请求线格式基线。记下旧栈(Spring AI 1.1.2)发给模型的聊天请求体、嵌入请求体、
@@ -115,10 +114,10 @@ class ModelWireBaselineTest {
             SpringClawEmbeddingProperties embeddingProperties = new SpringClawEmbeddingProperties();
             embeddingProperties.setApiKey(API_KEY);
             embeddingProperties.setBaseUrl(providers.a().baseUrl() + "/v1");
-            @SuppressWarnings("unchecked")
-            ObjectProvider<RestClient.Builder> restClientBuilderProvider = mock(ObjectProvider.class);
-            EmbeddingModel embeddingModel =
-                    new EmbeddingConfig().openClawEmbeddingModel(embeddingProperties, restClientBuilderProvider);
+            OpenAiClients.Clients clients = new EmbeddingConfig().openClawEmbeddingClients(
+                    embeddingProperties, new SpringClawAiProperties(), ObservationRegistry.NOOP, "/embeddings");
+            EmbeddingModel embeddingModel = new EmbeddingConfig().openClawEmbeddingModel(
+                    clients, embeddingProperties, ObservationRegistry.NOOP);
 
             assertThat(embeddingModel.embed("你好")).isNotEmpty();
 

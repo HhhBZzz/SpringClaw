@@ -1,8 +1,8 @@
 package com.springclaw.service.agent;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.fasterxml.jackson.core.type.TypeReference;
+import tools.jackson.core.type.TypeReference;
 import com.springclaw.domain.entity.MessageEvent;
 import com.springclaw.runtime.contract.AgentParadigm;
 import com.springclaw.runtime.contract.RunState;

@@ -2,11 +2,8 @@ package com.springclaw.service.ai;
 
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.ai.openai.api.OpenAiApi;
-import org.springframework.retry.support.RetryTemplate;
 import org.springframework.util.StringUtils;
 
 import java.util.Map;
@@ -26,9 +23,7 @@ final class AiProviderRuntime {
     private final boolean enabled;
     private final String unavailableReason;
     private final double temperature;
-    private final OpenAiApi openAiApi;
-    private final ToolCallingManager toolCallingManager;
-    private final RetryTemplate retryTemplate;
+    private final OpenAiClients.Clients clients;
     private final ObservationRegistry observationRegistry;
     private final ConcurrentMap<String, ChatClient> chatClientCache = new ConcurrentHashMap<>();
     private final AtomicReference<String> activeModel;
@@ -40,9 +35,7 @@ final class AiProviderRuntime {
                               boolean enabled,
                               String unavailableReason,
                               double temperature,
-                              OpenAiApi openAiApi,
-                              ToolCallingManager toolCallingManager,
-                              RetryTemplate retryTemplate,
+                              OpenAiClients.Clients clients,
                               ObservationRegistry observationRegistry) {
         this.providerId = providerId;
         this.baseUrl = baseUrl;
@@ -51,9 +44,7 @@ final class AiProviderRuntime {
         this.enabled = enabled;
         this.unavailableReason = unavailableReason;
         this.temperature = temperature;
-        this.openAiApi = openAiApi;
-        this.toolCallingManager = toolCallingManager;
-        this.retryTemplate = retryTemplate;
+        this.clients = clients;
         this.observationRegistry = observationRegistry;
         this.activeModel = new AtomicReference<>(defaultModel);
     }
@@ -73,8 +64,6 @@ final class AiProviderRuntime {
                 unavailableReason,
                 0.2D,
                 null,
-                null,
-                null,
                 null
         );
     }
@@ -84,9 +73,7 @@ final class AiProviderRuntime {
                                        String defaultModel,
                                        List<String> availableModels,
                                        double temperature,
-                                       OpenAiApi openAiApi,
-                                       ToolCallingManager toolCallingManager,
-                                       RetryTemplate retryTemplate,
+                                       OpenAiClients.Clients clients,
                                        ObservationRegistry observationRegistry) {
         return new AiProviderRuntime(
                 providerId,
@@ -96,9 +83,7 @@ final class AiProviderRuntime {
                 true,
                 "",
                 temperature,
-                openAiApi,
-                toolCallingManager,
-                retryTemplate,
+                clients,
                 observationRegistry
         );
     }
@@ -124,7 +109,7 @@ final class AiProviderRuntime {
     }
 
     boolean available() {
-        return enabled && openAiApi != null && !StringUtils.hasText(unavailableReason);
+        return enabled && clients != null && !StringUtils.hasText(unavailableReason);
     }
 
     String availableReason() {
@@ -245,31 +230,29 @@ final class AiProviderRuntime {
         return chatClientFor(resolved);
     }
 
-    private ChatClient buildChatClient(String model) {
-        OpenAiChatOptions.Builder optionsBuilder = OpenAiChatOptions.builder()
-                .model(model)
-                .temperature(temperature);
-        if (isDeepSeekV4Model(model)) {
-            // DeepSeek V4 enables thinking by default. The current Spring AI tool path
-            // does not persist reasoning_content, so keep the normal chat path non-thinking.
-            optionsBuilder.extraBody(Map.of("thinking", Map.of("type", "disabled")));
+    void close() {
+        if (clients != null) {
+            clients.close();
         }
-        OpenAiChatOptions chatOptions = optionsBuilder.build();
-        return ChatClient.builder(
-                OpenAiChatModel.builder()
-                        .openAiApi(openAiApi)
-                        .defaultOptions(chatOptions)
-                        .toolCallingManager(toolCallingManager)
-                        .retryTemplate(retryTemplate)
-                        .observationRegistry(observationRegistry)
-                        .build()
-        ).build();
     }
 
-    private boolean isDeepSeekV4Model(String model) {
-        return "deepseek".equalsIgnoreCase(providerId)
-                && StringUtils.hasText(model)
-                && normalizeModelToken(model).contains("deepseekv4");
+    private ChatClient buildChatClient(String model) {
+        OpenAiChatOptions.Builder options = OpenAiChatOptions.builder()
+                .model(model)
+                .temperature(temperature)
+                .replayReasoningContent(false);
+        if ("deepseek".equalsIgnoreCase(providerId) && normalizeModelToken(model).contains("deepseekv4")) {
+            // DeepSeek V4 enables thinking by default. The current Spring AI tool path
+            // does not persist reasoning_content, so keep the normal chat path non-thinking.
+            options.extraBody(Map.of("thinking", Map.of("type", "disabled")));
+        }
+        OpenAiChatModel chatModel = OpenAiChatModel.builder()
+                .openAiClient(clients.sync())
+                .openAiClientAsync(clients.async())
+                .options(options.build())
+                .observationRegistry(observationRegistry)
+                .build();
+        return ChatClient.builder(chatModel).build();   // Task 10 在这里包上 GuardedChatModel
     }
 
     private boolean matchesModelToken(String normalizedHint, String model) {

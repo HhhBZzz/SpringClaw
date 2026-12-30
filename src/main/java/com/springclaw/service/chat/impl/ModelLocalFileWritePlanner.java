@@ -1,7 +1,7 @@
 package com.springclaw.service.chat.impl;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.common.util.TextUtils;
 import com.springclaw.service.ai.AiProviderService;
 import org.springframework.stereotype.Service;

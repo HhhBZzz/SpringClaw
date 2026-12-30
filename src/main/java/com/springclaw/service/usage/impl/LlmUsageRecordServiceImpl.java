@@ -1,7 +1,7 @@
 package com.springclaw.service.usage.impl;
 
 import com.springclaw.common.util.TextUtils;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.springclaw.domain.entity.LlmUsageRecord;
 import com.springclaw.mapper.LlmUsageRecordMapper;
 import com.springclaw.service.usage.LlmUsageRecordService;

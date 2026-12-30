@@ -1,6 +1,6 @@
 package com.springclaw.strategy.channel;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.strategy.channel.impl.FeishuChannelAdapter;
 import com.springclaw.strategy.channel.model.UnifiedInboundMessage;

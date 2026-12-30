@@ -1,7 +1,7 @@
 package com.springclaw.runtime.control;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.runtime.bridge.DefaultRunLifecycleBridge;
 import com.springclaw.runtime.bridge.RollbackRunContextAdapter;

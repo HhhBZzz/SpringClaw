@@ -1,8 +1,8 @@
 package com.springclaw.service.task.executor;
 
 import com.springclaw.common.util.TextUtils;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.domain.entity.AgentSession;
 import com.springclaw.domain.entity.ScheduledTask;

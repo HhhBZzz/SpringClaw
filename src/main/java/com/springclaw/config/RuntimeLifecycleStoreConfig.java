@@ -1,6 +1,6 @@
 package com.springclaw.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.runtime.lifecycle.InMemoryRunLifecycleStore;
 import com.springclaw.runtime.lifecycle.MySqlRunLifecycleStore;
 import com.springclaw.runtime.lifecycle.RunLifecycleStore;

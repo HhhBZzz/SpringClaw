@@ -9,13 +9,11 @@
 # no insecure fallback values are provided here.
 # ==============================================================
 
-server:
-  # In production, do not expose actuator details to callers
-  error:
-    include-message: never
-    include-stacktrace: never
-
 spring:
+  web:
+    error:
+      include-message: never
+      include-stacktrace: never
   datasource:
     # Fail fast if MySQL credentials are not provided
     hikari:

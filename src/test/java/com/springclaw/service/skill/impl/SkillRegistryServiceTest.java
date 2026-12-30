@@ -1,6 +1,6 @@
 package com.springclaw.service.skill.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.service.skill.SkillDefinition;
 import com.springclaw.service.skill.bundle.SkillCatalogService;
 import com.springclaw.service.skill.markdown.MarkdownSkillCatalogService;

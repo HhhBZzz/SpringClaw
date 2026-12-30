@@ -440,7 +440,7 @@ return new Clients(new OpenAIClientImpl(options), new OpenAIClientAsyncImpl(opti
 ```java
 // AiProviderService(实现 DisposableBean)
 @Autowired public AiProviderService(SpringClawAiProperties aiProperties, AiProviderStateService aiProviderStateService, ObservationRegistry observationRegistry)   // 委托给下面这个,envLookup 传 System.getenv()::get
-AiProviderService(SpringClawAiProperties aiProperties, AiProviderStateService aiProviderStateService, ObservationRegistry observationRegistry, Function<String, String> envLookup)
+public AiProviderService(SpringClawAiProperties aiProperties, AiProviderStateService aiProviderStateService, ObservationRegistry observationRegistry, Function<String, String> envLookup)   // 必须 public(Task 9 实测):ModelCallExecutorTest、LocalSkillFallbackServiceTest 跨包直接 new,包内可见编不过
 public void destroy()          // 关闭 providers 里每个 runtime 持有的客户端
 
 // AiProviderRuntimeFactory
@@ -464,7 +464,7 @@ public VectorStore openClawRedisVectorStore(EmbeddingModel embeddingModel, Redis
 
 `openClawEmbeddingClients` 开头保留现有的密钥检查:密钥为空就 `throw new IllegalStateException("Embedding 已启用，但未配置 SPRINGCLAW_EMBEDDING_API_KEY")`。
 
-- [ ] **Step 1:`pom.xml`**:parent 版本 `3.5.7` → `4.2.1`(第 10 行);`spring-ai.version` → `2.1.1`(23 行);`mybatis-plus.version` → `3.5.19`(24 行);`spring-boot-starter-web` → `spring-boot-starter-webmvc`(42–45);`spring-boot-starter-aop` → `spring-boot-starter-aspectj`(58–61);`mybatis-plus-spring-boot3-starter` → `mybatis-plus-spring-boot4-starter`(63–67);`spring-boot-starter-amqp` → `spring-boot-starter-rabbitmq`(80–83);`flyway-core`(153–156)→ `spring-boot-starter-flyway`(保留 `flyway-mysql`);测试侧 `spring-boot-starter-test` → `spring-boot-starter-test-classic`(163–167);`@AutoConfigureMockMvc` 所在的测试还需要 `spring-boot-starter-webmvc-test`(test scope)——`spring-boot-starter-test-classic` 没带来它就显式加上;`reactor-netty-http`(100–106)保留,注释改写为「保留它,`RestClient` 的默认底层实现才是 Reactor Netty(Framework 7.1 的探测顺序:HttpComponents → Jetty → Reactor Netty → JDK HttpClient → Simple)」,同一段注释里的「Spring Boot 3.5 BOM 已管理版本」改成「Spring Boot BOM 已管理版本」;`lombok.version` 不动
+- [ ] **Step 1:`pom.xml`**:parent 版本 `3.5.7` → `4.2.1`(第 10 行);`spring-ai.version` → `2.1.1`(23 行);`mybatis-plus.version` → `3.5.19`(24 行);`spring-boot-starter-web` → `spring-boot-starter-webmvc`(42–45);`spring-boot-starter-aop` → `spring-boot-starter-aspectj`(58–61);`mybatis-plus-spring-boot3-starter` → `mybatis-plus-spring-boot4-starter`(63–67),**并显式加 `mybatis-plus-jsqlparser-4.9`(版本 `${mybatis-plus.version}`)——3.5.19 把 `PaginationInnerInterceptor` 从 extension 拆到了独立的 jsqlparser artifact,boot4-starter 的依赖链(starter → `mybatis-plus` 聚合 → spring → extension)不再带它,不加编不过(Task 9 实测)**;`spring-boot-starter-amqp` → `spring-boot-starter-rabbitmq`(80–83);`flyway-core`(153–156)→ `spring-boot-starter-flyway`(保留 `flyway-mysql`);测试侧 `spring-boot-starter-test` → `spring-boot-starter-test-classic`(163–167);`@AutoConfigureMockMvc` 所在的测试还需要 `spring-boot-starter-webmvc-test`(test scope)——`spring-boot-starter-test-classic` 没带来它就显式加上(**Task 9 实测:它经 `spring-boot-test-classic-modules` 编译范围传递带上了 `spring-boot-webmvc-test`,不必显式加**);`reactor-netty-http`(100–106)保留,注释改写为「保留它,`RestClient` 的默认底层实现才是 Reactor Netty(Framework 7.1 的探测顺序:HttpComponents → Jetty → Reactor Netty → JDK HttpClient → Simple)」,同一段注释里的「Spring Boot 3.5 BOM 已管理版本」改成「Spring Boot BOM 已管理版本」;`lombok.version` 不动
 - [ ] **Step 2:Jackson 2 → 3**(一次性脚本放 `/tmp/sc-upgrade/`,不提交):`com.fasterxml.jackson.databind` → `tools.jackson.databind`;`com.fasterxml.jackson.core.type.TypeReference` → `tools.jackson.core.type.TypeReference`;`com.fasterxml.jackson.core.JsonProcessingException` → `tools.jackson.core.JacksonException`;5 处全限定名(`MarkdownSkillCatalogService:52`、`PythonSkillExecutor:51`、`LocalSkillFallbackService:200`、`AgentRuntimeEngineTest:420`、`AsyncChatResultStoreProjectionTest:197`)按同样规则改;删 `JavaTimeModule` 的 import 与用法(`MySqlRunLifecycleStore`、`RunEventContractTest`、`RunStateContractTest`)。然后逐个手改:
   - `MySqlRunLifecycleStore`(26–34 行):去掉 `.copy().registerModule(new JavaTimeModule())`,直接用注入的 mapper。
   - `RuntimeEvaluationHistoryService`(27–30 行):去掉 `.copy().findAndRegisterModules()`,直接用注入的 mapper。
@@ -520,6 +520,11 @@ return ChatClient.builder(chatModel).build();   // Task 10 在这里包上 Guard
   - `VectorRecallIsolationIT`:测试里声明客户端类型的变量改成 `RedisClient`,删 `JedisPooled` 的 import;`RedisVectorStore.MetadataField` 两栈都是 `RedisVectorStore` 的嵌套 record,相关 import 不用动;`builder` 的第一个参数靠 `TestRedisClients.singleton` 的返回类型跟着变,调用处不改。
   - 其余 `@SpringBootTest` 类此时只求编译通过,跑通在 Task 14。
 - [ ] **Step 7:`mvn -B -ntp -DskipTests package`(在线),Expected: BUILD SUCCESS(主代码与测试都编译)。编译错误逐个按 2.1.1 / 4.2.1 的实际 API 修,修的过程中发现本计划写错的签名,在计划文件里就地更正并在交付记录里列出**
+
+  Task 9 实现时在 Step 7 发现的三处本计划没写到、只靠原文件迁移编不过的改动(都在 Task 9 里做了,后续 Task 不必再动):
+  - **mybatis-plus 3.5.19 的 `IService`/`ServiceImpl` 挪了包**:`com.baomidou.mybatisplus.extension.service[.impl]` → `com.baomidou.mybatisplus.spring.service[.impl]`(FQCN 变了,12 个文件的 import 跟着换;新包在 `mybatis-plus-spring` artifact 里,boot4-starter 依赖链本来就有)。`MybatisPlusInterceptor`、`Page` 的 FQCN 没变,还在 extension。
+  - **`MessageChatMemoryAdvisor.Builder` 没有 `conversationId(String)` 了**:Spring AI 2.1.1 里会话 ID 一律从请求上下文的 `chat_memory_conversation_id` 键取(`MemoryAdvisor.getConversationId` 断言非空,没有默认值兜底),`ChatMemoryConfig` 删掉了 `.conversationId("default")`。项目所有挂 advisor 的路径都走 `ConversationAdvisorSupport.apply`,那个键每次都放,不受影响。
+  - **`WebhookController.parsePayload` 的 `catch (IOException)`**:Jackson 3 的 `readValue(String, …)` 只抛非受检 `JacksonException`,受检 `IOException` 的 catch 变成死分支编不过,改成 `catch (RuntimeException)`。
 - [ ] **Step 8:Commit** `build(upgrade): 升到 Spring Boot 4.2.1 + Spring AI 2.1.1 + Jackson 3——依赖、包名、模型接入层、配置键`
 
 ### Task 10:接入层行为对齐(流截断守卫与根因)

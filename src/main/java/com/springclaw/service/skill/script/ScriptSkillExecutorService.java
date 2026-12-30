@@ -1,7 +1,7 @@
 package com.springclaw.service.skill.script;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.service.skill.bundle.SkillUsageService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -262,7 +262,7 @@ public class ScriptSkillExecutorService {
     private String writePayload(Map<String, Object> payload) {
         try {
             return objectMapper.writeValueAsString(payload);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new BusinessException(50094, "脚本参数序列化失败: " + ex.getMessage());
         }
     }

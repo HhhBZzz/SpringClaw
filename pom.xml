@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.7</version>
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
 
@@ -20,8 +20,8 @@
     <properties>
         <java.version>17</java.version>
         <lombok.version>1.18.34</lombok.version>
-        <spring-ai.version>1.1.2</spring-ai.version>
-        <mybatis-plus.version>3.5.7</mybatis-plus.version>
+        <spring-ai.version>2.1.1</spring-ai.version>
+        <mybatis-plus.version>3.5.19</mybatis-plus.version>
         <redisson.version>3.32.0</redisson.version>
         <xxl-job.version>2.4.1</xxl-job.version>
     </properties>
@@ -41,7 +41,7 @@
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
         <dependency>
@@ -57,12 +57,20 @@
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-aop</artifactId>
+            <artifactId>spring-boot-starter-aspectj</artifactId>
         </dependency>
 
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+            <version>${mybatis-plus.version}</version>
+        </dependency>
+
+        <!-- mybatis-plus 3.5.19：聚合 artifact 不再传递 jsqlparser 拦截器（3.5.7 时代 PaginationInnerInterceptor
+             在 extension 里），分页拦截器拆到了独立的 jsqlparser-4.9 artifact，显式补上。 -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser-4.9</artifactId>
             <version>${mybatis-plus.version}</version>
         </dependency>
 
@@ -79,7 +87,7 @@
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-amqp</artifactId>
+            <artifactId>spring-boot-starter-rabbitmq</artifactId>
         </dependency>
 
         <dependency>
@@ -97,9 +105,9 @@
             <artifactId>spring-ai-starter-vector-store-redis</artifactId>
         </dependency>
 
-        <!-- reactor-netty-http：为 Spring AI WebClient（流式 chat completion）提供 HTTP client 实现，
-             并支持在 AiProviderRuntimeFactory 配置连接/响应/读/写超时（ReadTimeoutHandler 抓 SSE 中途 stall）。
-             Spring Boot 3.5 BOM 已管理版本，故不显式声明。 -->
+        <!-- reactor-netty-http：保留它，`RestClient` 的默认底层实现才是 Reactor Netty
+             （Framework 7.1 的探测顺序：HttpComponents → Jetty → Reactor Netty → JDK HttpClient → Simple）。
+             Spring Boot BOM 已管理版本，故不显式声明。 -->
         <dependency>
             <groupId>io.projectreactor.netty</groupId>
             <artifactId>reactor-netty-http</artifactId>
@@ -151,8 +159,8 @@
         </dependency>
 
         <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-core</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
         </dependency>
 
         <dependency>
@@ -162,7 +170,7 @@
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
+            <artifactId>spring-boot-starter-test-classic</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

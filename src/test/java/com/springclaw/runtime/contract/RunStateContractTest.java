@@ -1,7 +1,6 @@
 package com.springclaw.runtime.contract;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.runtime.memory.contract.MemoryFrame;
 import com.springclaw.runtime.memory.contract.MemoryScope;
 import org.junit.jupiter.api.Test;
@@ -22,7 +21,7 @@ class RunStateContractTest {
     private static final Instant T2 = Instant.parse("2026-06-19T00:00:02Z");
     private static final Instant T3 = Instant.parse("2026-06-19T00:00:03Z");
 
-    private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+    private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
     void runStateExposesNoBuilderApi() {

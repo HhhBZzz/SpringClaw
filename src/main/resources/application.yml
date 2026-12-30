@@ -37,14 +37,11 @@ spring:
         retry:
           enabled: true
           initial-interval: 1s
-          max-attempts: 3
+          max-retries: 2
           multiplier: 2.0
           max-interval: 10s
   ai:
-    # Spring AI 1.1.x 引入了按模型家族自动装配的 provider bean。
-    # 本项目的 chat/model/provider 运行时统一走 springclaw.ai.providers.* 自建链路，
-    # 不使用 Spring 自动创建的 OpenAI chat/audio/image/moderation/embedding bean。
-    # 显式关闭这些模型自动配置，避免升级后因为无关的 OpenAI bean 强制要求 API Key。
+    # Spring AI 2.x 按模型家族自动装配;本项目一律自建,以下全部关闭
     model:
       chat: none
       embedding: none
@@ -53,24 +50,18 @@ spring:
       audio:
         speech: none
         transcription: none
+      decision: none
     # 保留 OpenAI 连接桥接配置，便于后续按需重新开启某个 Spring AI model family。
     openai:
       api-key: ${SPRINGCLAW_PRIMARY_API_KEY:${SPRINGCLAW_CODING_PLAN_API_KEY:${SPRINGCLAW_QWEN_API_KEY:}}}
       base-url: ${SPRINGCLAW_PRIMARY_BASE_URL:${SPRINGCLAW_CODING_PLAN_BASE_URL:${SPRINGCLAW_QWEN_BASE_URL:https://api.zhongzhuan.win}}}
       chat:
-        options:
-          model: ${SPRINGCLAW_PRIMARY_MODEL:${SPRINGCLAW_CODING_PLAN_MODEL:${SPRINGCLAW_QWEN_MODEL:claude-opus-4-6}}}
+        model: ${SPRINGCLAW_PRIMARY_MODEL:${SPRINGCLAW_CODING_PLAN_MODEL:${SPRINGCLAW_QWEN_MODEL:claude-opus-4-6}}}
       audio:
         speech:
           api-key: ${SPRINGCLAW_PRIMARY_API_KEY:${SPRINGCLAW_CODING_PLAN_API_KEY:${SPRINGCLAW_QWEN_API_KEY:}}}
-    retry:
-      max-attempts: 1
-      exclude-on-http-codes:
-        - 429
-        - 502
-        - 503
-        - 504
     vectorstore:
+      type: none
       redis:
         initialize-schema: ${REDIS_VECTOR_INIT_SCHEMA:false}
         index-name: springclaw-memory
@@ -174,7 +165,6 @@ springclaw:
     enabled: ${SPRINGCLAW_EMBEDDING_ENABLED:false}
     api-key: ${SPRINGCLAW_EMBEDDING_API_KEY:}
     base-url: ${SPRINGCLAW_EMBEDDING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
-    embeddings-path: ${SPRINGCLAW_EMBEDDING_PATH:/embeddings}
     model: ${SPRINGCLAW_EMBEDDING_MODEL:text-embedding-v4}
     dimensions: ${SPRINGCLAW_EMBEDDING_DIMENSIONS:1024}
   cache:
@@ -397,6 +387,8 @@ management:
   endpoint:
     health:
       show-details: ${SPRINGCLAW_HEALTH_SHOW_DETAILS:never}
+      probes:
+        enabled: false
   health:
     db:
       enabled: true

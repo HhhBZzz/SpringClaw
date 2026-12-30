@@ -1,9 +1,8 @@
 package com.springclaw.testsupport;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -89,12 +88,9 @@ public final class UpgradeBaseline {
         }
     }
 
-    /** 与注入到生产代码的 mapper 开关一致:Boot 的 JacksonAutoConfiguration 比裸构建器多关了把日期与时长写成时间戳这两个开关。 */
+    /** 与注入到生产代码的 mapper 开关一致:裸 JsonMapper 构建器与 Boot 4.2 注入的 JsonMapper 逐开关、逐类样本比对过(见 Task 9 交付记录)。 */
     public static ObjectMapper newMapper() {
-        return Jackson2ObjectMapperBuilder.json()
-                .featuresToDisable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS,
-                        SerializationFeature.WRITE_DURATIONS_AS_TIMESTAMPS)
-                .build();
+        return JsonMapper.builder().build();
     }
 
     public static void assertEqualsToBaseline(String name, String actual) {
@@ -105,7 +101,7 @@ public final class UpgradeBaseline {
         }
         if (!Files.isRegularFile(file)) {
             throw new AssertionError(
-                    "缺基线文件 " + file.toAbsolutePath() + ";在旧栈上用 -D" + RECORD_PROPERTY + "=true 记录");
+                    "缺基线文件 " + file.toAbsolutePath() + ";用 -D" + RECORD_PROPERTY + "=true 记录");
         }
         String expected = read(file);
         if (!expected.equals(actual)) {

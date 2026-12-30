@@ -19,7 +19,7 @@ import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.redis.RedisVectorStore;
-import redis.clients.jedis.JedisPooled;
+import redis.clients.jedis.RedisClient;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -48,7 +48,7 @@ class VectorRecallIsolationIT {
     private static final String INDEX_NAME = "springclaw-upgrade-baseline";
     private static final String PREFIX = "springclaw-upgrade-baseline:";
 
-    private static JedisPooled client;
+    private static RedisClient client;
     private static RedisVectorStore store;
     private static VectorStore observed;
     private static VectorMemoryService memoryService;

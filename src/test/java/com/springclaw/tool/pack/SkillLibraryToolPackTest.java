@@ -4,7 +4,7 @@ import com.springclaw.service.skill.bundle.SkillCatalogService;
 import com.springclaw.service.skill.bundle.SkillUsageService;
 import com.springclaw.service.skill.script.ScriptSkillCatalogService;
 import com.springclaw.service.skill.script.ScriptSkillExecutorService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

@@ -49,7 +49,7 @@ public class MarkdownSkillCatalogService {
 
     public MarkdownSkillCatalogService(boolean enabled,
                                        String root,
-                                       com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+                                       tools.jackson.databind.ObjectMapper objectMapper) {
         this(enabled, root, new SkillCatalogService(enabled, root));
     }
 

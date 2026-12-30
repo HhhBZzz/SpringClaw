@@ -3,7 +3,6 @@ package com.springclaw.service.chat.impl;
 import com.springclaw.service.ai.AiProviderService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.retry.TransientAiException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -159,7 +158,6 @@ public class ModelTransportGuardService {
         Throwable current = throwable;
         while (current != null) {
             if (current instanceof ResourceAccessException
-                    || current instanceof TransientAiException
                     || current instanceof SSLException
                     || current instanceof SocketTimeoutException
                     || current instanceof ConnectException

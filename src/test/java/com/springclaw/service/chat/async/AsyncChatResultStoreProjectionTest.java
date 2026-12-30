@@ -194,7 +194,7 @@ class AsyncChatResultStoreProjectionTest {
         when(redissonProvider.getIfAvailable()).thenReturn(null);
         return new AsyncChatResultStore(
                 redissonProvider,
-                new com.fasterxml.jackson.databind.ObjectMapper(),
+                new tools.jackson.databind.ObjectMapper(),
                 store,
                 "results:",
                 24

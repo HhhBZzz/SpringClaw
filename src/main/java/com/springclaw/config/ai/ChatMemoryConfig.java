@@ -51,8 +51,10 @@ public class ChatMemoryConfig {
 
     @Bean
     public MessageChatMemoryAdvisor messageChatMemoryAdvisor(ChatMemory chatMemory) {
+        // Spring AI 2.1.1:MessageChatMemoryAdvisor.Builder 不再有 conversationId(默认值)了,
+        // 会话 ID 一律从请求上下文的 chat_memory_conversation_id 键取(ConversationAdvisorSupport 每次都会放),
+        // 该键缺失时 MemoryAdvisor.getConversationId 直接断言失败,不再回落到固定值。
         return MessageChatMemoryAdvisor.builder(chatMemory)
-                .conversationId("default")
                 .build();
     }
 

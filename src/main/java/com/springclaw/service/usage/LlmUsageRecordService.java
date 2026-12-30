@@ -1,6 +1,6 @@
 package com.springclaw.service.usage;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.springclaw.domain.entity.LlmUsageRecord;
 import org.springframework.ai.chat.model.ChatResponse;
 

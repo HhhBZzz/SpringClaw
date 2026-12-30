@@ -1,7 +1,8 @@
 package com.springclaw.service.proposal;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.service.workspace.GitOperations;
 import com.springclaw.service.workspace.PathNormalizer;
@@ -34,8 +35,9 @@ public class ToolInvocationSnapshotService {
     public ToolInvocationSnapshotService(PathNormalizer pathNormalizer, GitOperations git) {
         this.pathNormalizer = pathNormalizer;
         this.git = git;
-        this.canonicalMapper = new ObjectMapper()
-                .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+        this.canonicalMapper = JsonMapper.builder()
+                .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .build();
     }
 
     public ToolInvocationSnapshot capture(String toolName,

@@ -1,6 +1,6 @@
 package com.springclaw.tool.pack;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.service.skill.script.ScriptSkillCatalogService;
 import com.springclaw.service.skill.script.ScriptSkillExecutorService;
 import org.junit.jupiter.api.Test;

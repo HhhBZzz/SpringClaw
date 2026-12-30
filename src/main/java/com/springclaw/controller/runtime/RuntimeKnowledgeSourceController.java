@@ -1,6 +1,6 @@
 package com.springclaw.controller.runtime;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.common.response.ApiResponse;
 import com.springclaw.service.event.MessageEventService;

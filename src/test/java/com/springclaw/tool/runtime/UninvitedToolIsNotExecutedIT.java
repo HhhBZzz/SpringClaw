@@ -1,6 +1,7 @@
 package com.springclaw.tool.runtime;
 
 import com.springclaw.service.ai.AiProviderService;
+import com.springclaw.testsupport.ScriptedModelProviders;
 import com.springclaw.testsupport.ScriptedModelServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -16,8 +17,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-import java.io.IOException;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.springclaw.testsupport.ScriptedModelServer.answer;
@@ -46,25 +45,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Import(UninvitedToolIsNotExecutedIT.ProbeToolConfig.class)
 class UninvitedToolIsNotExecutedIT {
 
-    /** 不能是 "test-key":AiProviderRuntimeFactory 把它当作「没配密钥」。 */
-    private static final String API_KEY = "test-upgrade-key";
-
-    private static final ScriptedModelServer MODEL = startModel();
+    private static final ScriptedModelServer MODEL = ScriptedModelProviders.startModel();
 
     @DynamicPropertySource
     static void stubModelEndpoints(DynamicPropertyRegistry registry) {
-        for (String provider : List.of("primary", "qwen", "coding-plan", "deepseek", "volcengine-coding-plan")) {
-            registry.add("springclaw.ai.providers." + provider + ".base-url", MODEL::baseUrl);
-            registry.add("springclaw.ai.providers." + provider + ".api-key", () -> API_KEY);
-        }
-    }
-
-    static ScriptedModelServer startModel() {
-        try {
-            return ScriptedModelServer.start();
-        } catch (IOException ex) {
-            throw new IllegalStateException("cannot start scripted model", ex);
-        }
+        ScriptedModelProviders.register(registry, MODEL);
     }
 
     @AfterAll

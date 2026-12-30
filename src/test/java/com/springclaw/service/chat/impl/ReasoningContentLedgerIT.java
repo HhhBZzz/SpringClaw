@@ -13,6 +13,7 @@ import com.springclaw.service.chat.async.AsyncChatResultStore;
 import com.springclaw.service.chat.async.ChatMessageProducer;
 import com.springclaw.scheduled.ToolProposalCleanupTask;
 import com.springclaw.tool.runtime.ToolOrchestrator;
+import com.springclaw.testsupport.ScriptedModelProviders;
 import com.springclaw.testsupport.ScriptedModelServer;
 import com.springclaw.testsupport.UpgradeBaseline;
 import org.junit.jupiter.api.AfterAll;
@@ -30,7 +31,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -74,9 +74,6 @@ import static org.mockito.Mockito.when;
 }, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ReasoningContentLedgerIT {
 
-    /** 不能是 "test-key":AiProviderRuntimeFactory 把它当作「没配密钥」。 */
-    private static final String API_KEY = "test-upgrade-key";
-
     private static final String MARKER = "REASONING-MARKER-不得出现在任何地方";
 
     private static final String ANSWER = "最终答案";
@@ -91,7 +88,7 @@ class ReasoningContentLedgerIT {
 
     private static final ObjectMapper JSON = UpgradeBaseline.newMapper();
 
-    private static final ScriptedModelServer MODEL = startModel();
+    private static final ScriptedModelServer MODEL = ScriptedModelProviders.startModel();
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
@@ -100,18 +97,7 @@ class ReasoningContentLedgerIT {
 
     @DynamicPropertySource
     static void stubModelEndpoints(DynamicPropertyRegistry registry) {
-        for (String provider : List.of("primary", "qwen", "coding-plan", "deepseek", "volcengine-coding-plan")) {
-            registry.add("springclaw.ai.providers." + provider + ".base-url", MODEL::baseUrl);
-            registry.add("springclaw.ai.providers." + provider + ".api-key", () -> API_KEY);
-        }
-    }
-
-    static ScriptedModelServer startModel() {
-        try {
-            return ScriptedModelServer.start();
-        } catch (IOException ex) {
-            throw new IllegalStateException("cannot start scripted model", ex);
-        }
+        ScriptedModelProviders.register(registry, MODEL);
     }
 
     @AfterAll

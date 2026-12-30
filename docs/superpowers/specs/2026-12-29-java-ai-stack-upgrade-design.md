@@ -472,6 +472,13 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
   `mock-maker-subclass`(用子类方式造模拟对象),不能模拟 final 类。
 - `@SpringBootTest` 从 4.0 起不再自带 MockMvc,要加 `@AutoConfigureMockMvc`(项目用到
   MockMvc 的 3 个测试里,两个完整上下文测试已有,一个是 `standaloneSetup`,不受影响)。
+- (2026-12-30 实测补记)`spring-boot-starter-test-classic` 会带入 `spring-boot-security-test`;
+  它的 `META-INF/spring/org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc.imports`
+  列了 `spring-boot-security` 里的 4 个自动配置类,类路径上没有那个 jar 时,带
+  `@AutoConfigureMockMvc` 的上下文起不来(`Unable to read meta-data for class
+  org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration`)。项目不用
+  Spring Security,处理是在这个 starter 上排除 `spring-boot-security-test`(只动测试类路径;
+  见计划 Task 14 Step 1)。
 - Jedis 新旧两版的客户端类不同(读两版 jar 核实):旧栈经 Spring AI 的 Redis 向量库带入的是
   Jedis 6,只有 `JedisPooled`;8.0.2 删了 `JedisPooled`,用 `RedisClient`。同一段建客户端的
   代码在两个栈上编译不过,真实 Redis 上的测试要按栈各写一份。
@@ -531,6 +538,10 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
 - 2.1 起:Message Parts;`ChatMemory` 与 `MessageChatMemoryAdvisor` 弃用(3.0 移除),
   运行时行为不变;OpenAI 聊天模块把 `reasoning_content` 作为 `ReasoningPart` 并在后续
   请求里回放。
+- (2026-12-30 实测补记)2.1.1 的 `BeanOutputConverter.getFormat()` 给模型看的 schema 里,
+  `int` 字段多了 `"format" : "int32"`;字段、类型、必填都没变。`convert()` 不是 schema
+  校验器(多出的属性照样接受、缺必填字段得到 null),这一点与 1.1.2 一致。项目只把
+  `getFormat()` 当提示文本注入四个引擎,没有把它作为接口参数发给模型的代码。
 - `OpenAiChatOptions` 有 `replayReasoningContent` 选项及对应的 builder 方法。
 - `ChatClient.tools(Object...)` 与 `CallAdvisor`、`StreamAdvisor` 及对应的 Chain 接口
   在 2.1.1 里仍然存在。

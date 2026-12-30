@@ -11,7 +11,6 @@ import com.springclaw.service.usage.TokenCacheUsageExtractor;
 import com.springclaw.testsupport.ScriptedModelServer;
 import com.springclaw.testsupport.ScriptedModelServer.StreamPiece;
 import com.springclaw.testsupport.ScriptedModelServer.Usage;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -287,8 +286,6 @@ class ModelAccessGuardTest {
         }
     }
 
-    @Disabled("旧栈现状:见设计文档附录 A「现状实测」;升级后在 Task 10/11 启用。"
-            + "现状:429 只认响应体里的 rate limit / too many requests 关键词,没有关键词就不算传输故障,原样抛出 NonTransientAiException")
     @Test
     void rateLimitWithoutKeywordsMustSwitch() throws Exception {
         try (TwoProviders providers = servers()) {

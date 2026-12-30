@@ -213,8 +213,12 @@ public class ChatResponsePolicyService {
         if (lowerReason.contains("504")) {
             return "上游模型服务返回 504，请求超时。";
         }
-        if (lowerReason.contains("read timed out") || lowerReason.contains("sockettimeoutexception")) {
+        if (lowerReason.contains("timeout") || lowerReason.contains("timed out")) {
             return "上游模型响应超时，已超过本地等待时间。";
+        }
+        if (lowerReason.contains("failed to connect") || lowerReason.contains("connection refused")
+                || lowerReason.contains("connectexception")) {
+            return "连接不上上游模型服务。";
         }
         if (lowerReason.contains("429")) {
             return "上游模型服务限流，当前请求被拒绝。";
@@ -227,6 +231,13 @@ public class ChatResponsePolicyService {
         }
         if (lowerReason.contains("/v1/v1/")) {
             return "当前 provider 的 OpenAI-compatible base-url 路径重复，实际请求成了 /v1/v1/...。";
+        }
+        if (lowerReason.contains("error reading response")) {
+            return "上游模型服务返回了无法解析的内容。";
+        }
+        // 上游 401 的原文可能回显密钥片段,不进用户可见信息
+        if (lowerReason.contains("401") || lowerReason.contains("403")) {
+            return "上游模型服务拒绝了请求，当前供应商的密钥无效或没有权限。";
         }
         if (!StringUtils.hasText(reason)) {
             return "模型服务调用失败。";

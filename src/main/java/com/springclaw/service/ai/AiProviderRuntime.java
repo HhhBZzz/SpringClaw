@@ -252,7 +252,7 @@ final class AiProviderRuntime {
                 .options(options.build())
                 .observationRegistry(observationRegistry)
                 .build();
-        return ChatClient.builder(chatModel).build();   // Task 10 在这里包上 GuardedChatModel
+        return ChatClient.builder(new GuardedChatModel(chatModel)).build();
     }
 
     private boolean matchesModelToken(String normalizedHint, String model) {

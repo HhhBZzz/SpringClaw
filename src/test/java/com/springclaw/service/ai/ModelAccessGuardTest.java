@@ -257,9 +257,6 @@ class ModelAccessGuardTest {
         }
     }
 
-    @Disabled("旧栈现状:TokenCacheUsageExtractor 只认 get/is 风格的访问器,读不到 OpenAiApi.Usage 这类 record 里的"
-            + " prompt_tokens_details.cached_tokens,hitTokens 为 null(rawUsageJson 里其实有 cached_tokens:5);"
-            + "设计文档附录 A「现状实测」未登记这条;升级后在 Task 10/11 启用")
     @Test
     void cachedPromptTokensAreReported() throws Exception {
         try (TwoProviders providers = servers()) {
@@ -274,8 +271,6 @@ class ModelAccessGuardTest {
         }
     }
 
-    @Disabled("旧栈现状:见设计文档附录 A「现状实测」;升级后在 Task 10/11 启用。"
-            + "现状:半截流被当成正常结束,completed=true、error=null")
     @Test
     void streamCutMidStreamMustFail() throws Exception {
         try (TwoProviders providers = servers()) {

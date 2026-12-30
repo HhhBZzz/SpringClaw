@@ -1,6 +1,7 @@
 package com.springclaw.service.chat.impl;
 
 import com.springclaw.service.ai.AiProviderService;
+import com.springclaw.service.ai.ModelStreamTruncatedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -158,6 +159,7 @@ public class ModelTransportGuardService {
         Throwable current = throwable;
         while (current != null) {
             if (current instanceof ResourceAccessException
+                    || current instanceof ModelStreamTruncatedException
                     || current instanceof SSLException
                     || current instanceof SocketTimeoutException
                     || current instanceof ConnectException

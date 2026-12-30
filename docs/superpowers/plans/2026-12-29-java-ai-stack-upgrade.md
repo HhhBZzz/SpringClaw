@@ -664,7 +664,7 @@ modelCallFailureReasonUsesWrappedMessage()      // new ModelCallException("Strea
 - Modify: `T/com/springclaw/architecture/PersistedJsonShapeBaselineTest.java`(只在测试自身的序列化写法需要适配时)
 
 - [ ] **Step 1:跑 `mvn -o test -Dtest=PersistedJsonShapeBaselineTest`,逐条看失败**;每条失败的基线按下面顺序定性:
-  - 只是对象键的顺序不同(3.x 默认按字母序):接受。但 `tool-invocation-snapshot` 的 `argumentsHash` 字面量变了不行——给算哈希用的 mapper 显式关掉字母序(`JsonMapper.builder().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build()`),让哈希算法升级前后一致(用户确认工具调用时要复算比对,部署瞬间在途的提案也要能对上)。
+  - 只是对象键的顺序不同(3.x 默认按字母序):接受。但 `tool-invocation-snapshot` 的 `argumentsHash` 字面量变了不行——给算哈希用的 mapper 显式关掉字母序(`JsonMapper.builder().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build()`),让哈希算法升级前后一致(用户确认工具调用时要复算比对,部署瞬间在途的提案也要能对上)。(2026-12-30 更正:实测 Jackson 3.1.9 的字母序只作用于 getter/setter bean 的属性;`record` 的属性全是 creator 属性,仍按声明序输出,`Map` 保持插入序——所以 11 份基线在新栈上全部直接通过,`argumentsHash` 字面量没变,这一条没有被触发。现有 38 个 `@Tool` 方法的参数只有 `String`、`Boolean`、`Map<String,String>`,没有 bean;以后若新增 bean 类参数,新栈会按键的字母序写出,升级前写出的提案不含这类参数,升级前后的哈希仍然对得上。)
   - 报错是 `FAIL_ON_TRAILING_TOKENS` 或 `FAIL_ON_NULL_FOR_PRIMITIVES`:注入的 mapper 加 `spring.jackson.deserialization.fail-on-trailing-tokens: false` / `fail-on-null-for-primitives: false`(按 R4,PR 里写明是哪条基线逼出来的);手写的 `new ObjectMapper()` 只在确有需要的那个调用点换成 `JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build()`。
   - 其它差异(字段增删、类型变、文案变):都是真问题,查到根因再改,不许改基线。
 - [ ] **Step 2:出「手写 mapper 结论表」**:对 Jackson 迁移涉及的每个手写 mapper(主代码约 16 个文件),各写一行——它读写的是什么、有没有 java.time / 枚举 / 原始类型字段、受不受默认值翻转影响、做了什么处理;写进 PR 描述

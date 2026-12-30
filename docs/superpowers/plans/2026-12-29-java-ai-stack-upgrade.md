@@ -560,7 +560,7 @@ final class GuardedChatModel implements ChatModel {          // 包内可见
 
 `stream` 的两条规则(算法;`call` 只做第 2 条):
 1. 上游每个 `ChatResponse` 里只要有任意一代的 `getMetadata().getFinishReason()` 非空,就记「已收到结束原因」(2.1.1 的结束原因在 `ChatGenerationMetadata` 上,不在 `ChatResponseMetadata` 上)。上游正常结束而没记到,就以 `ModelStreamTruncatedException` 结束(已经发出去的片不收回)。
-2. 错误是 `OpenAIIoException` 或 `OpenAIInvalidDataException` 且有 cause 时,换成 `ModelCallException(原信息 + " (" + 最底层 cause 的简单类名 + ": " + 最底层 cause 的信息 + ")", 原错误)`;其它错误原样传出。原因:调用方(各引擎的 `doOnError`、`simplifyFailureReason`)只拿 `ex.getMessage()`,而 SDK 给的信息分不清是超时还是连不上——同步请求的连接失败与等响应头时读超时是「Request failed」,流式失败是「Stream failed」,响应体读不出来是「Error reading response」;真正的原因挂在 `cause` 上。
+2. 错误是 `OpenAIIoException` 或 `OpenAIInvalidDataException` 时,换成 `ModelCallException(原信息 + " (" + 原因的简单类名 + ": " + 原因的信息 + ")", 原错误)`;「原因」取从 `getCause()` 起沿 cause 链往下第一个文案非空的 cause;一个带文案的 cause 都没有就不包装、原样传出;其它错误原样传出。原因:调用方(各引擎的 `doOnError`、`simplifyFailureReason`)只拿 `ex.getMessage()`,而 SDK 给的信息分不清是超时还是连不上——同步请求的连接失败与等响应头时读超时是「Request failed」,流式失败是「Stream failed」,响应体读不出来是「Error reading response」;真正的原因挂在 `cause` 上。(2026-12-30 更正:原写「且有 cause 时……最底层 cause」。Task 10 评审后协调者用探针经真实的 `OpenAiChatModel` 连跑 3 次实测——流读到一半停顿超时,异常链有两种形状,哪个先触发不确定:`OpenAIIoException → SocketTimeoutException("timeout") → SocketException("Socket closed")`(3 次里 2 次)与 `OpenAIIoException → SocketTimeoutException("Read timed out")`(1 次)。取最底层时,同一个读超时一会儿显示成 `Stream failed (SocketException: Socket closed)`、一会儿显示成 `Stream failed (SocketTimeoutException: Read timed out)`,调用方只看文案分不清是不是超时,Task 11 的失败判定基线也会跟着抖;取第一个带文案的 cause,两种形状都显示 `SocketTimeoutException`。)
 
 - [ ] **Step 1:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,Expected: 路径、长流、停顿、连接被拒、429 带关键词、401、思考内容、缓存 token、200 非 JSON 这几条转绿;`gatewayErrorSwitchesToNextProvider`、`semanticRecallRunsOncePerRequestEvenWithToolCalls` 仍失败(第一条归 Task 11,第二条归 Task 13,本任务不修)。503 那条这时不转绿是预期之内:新 SDK 的报错文案是「503: upstream unavailable」,旧文案规则要的是 `http 503` 或 `service unavailable`,对不上;`TransientAiException` 也已删,要等 Task 11 按异常类型判断。200 非 JSON 那条转绿靠的是旧 `isTransportFailure` 里的 `IOException` 判断:`OpenAIInvalidDataException` 的 cause 是 Jackson 的 `JsonParseException`,它继承 `IOException`。把 `streamCutMidStreamMustFail` 和 `cachedPromptTokensAreReported` 的 `@Disabled` 去掉后:前者 FAIL(`completed` 是 true),后者应当 PASS——它通过是一处行为变化(旧栈读不到缓存命中的 token 数,`hitTokens` 恒为 null),要在交付记录里单列「行为变化」写明;不通过就保留 `@Disabled` 并如实报告,不要为了转绿去改生产代码**
 - [ ] **Step 2:写 `GuardedChatModelTest`**(用一个按脚本返回 `Flux<ChatResponse>` 的假 `ChatModel`,不连网络;`Probe` 用 `ModelAccessTestSupport.probe`)
@@ -572,6 +572,8 @@ emptyStreamIsTreatedAsTruncated()                    // Flux.empty() → error �
 callIsNotCheckedForTruncation()                      // call 返回的响应没有 finishReason,原样返回
 callIoFailureMessageCarriesRootCause()               // 上游 call 抛 new OpenAIIoException("Request failed", new ConnectException("Failed to connect to /127.0.0.1:5")) → 抛出的是 ModelCallException;getMessage() 含 "Request failed"、"Failed to connect" 与 "ConnectException";getCause() 是那个 OpenAIIoException
 ioFailureMessageCarriesRootCause()                   // 上游 Flux.error(new OpenAIIoException("Stream failed", new SocketTimeoutException("timeout"))) → error 是 ModelCallException;getMessage() 含 "timeout" 与 "SocketTimeoutException";getCause() 是那个 OpenAIIoException
+ioFailureMessageKeepsTimeoutOverDeeperSocketClosed() // 上游 Flux.error(new OpenAIIoException("Stream failed", new SocketTimeoutException("timeout", new SocketException("Socket closed")))) → error 是 ModelCallException;getMessage() 含 "SocketTimeoutException" 与 "timeout"、不含 "Socket closed"(2026-12-30 补:真实读超时的异常链,见规则 2)
+ioFailureMessageSkipsCauseWithoutMessage()             // 上游 Flux.error(new OpenAIIoException("Stream failed", new IOException(new ConnectException("Connection refused")))) → error 是 ModelCallException;getMessage() 含 "ConnectException" 与 "Connection refused"(2026-12-30 补)
 ioFailureWithoutCauseIsPassedThrough()              // 上游 Flux.error(new OpenAIIoException("Stream failed"))(无 cause)→ 传出的是同一个对象
 httpErrorIsPassedThrough()                           // 上游 Flux.error(RateLimitException.builder().headers(Headers.builder().build()).build()) → 传出的是同一个对象(Headers 是 com.openai.core.http.Headers,SDK 里没有 HttpHeaders 这个类)
 optionsDelegate()
@@ -644,7 +646,7 @@ plainRuntimeErrorIsNotTransportFailure()        // new IllegalStateException("x"
 | `nonJson200` | completed false、transportFailure true、coolsDown true、reason「上游模型服务返回了无法解析的内容。」 | reason(旧栈原样透传的是 RestClient 外层异常的文案 `Error while extracting response for type […OpenAiApi$ChatCompletion] and content type [application/json]`;Jackson 的报错在 cause 里,没有进 reason) |
 | `streamCut` | completed false、transportFailure true、coolsDown false、reason「上游模型服务连接中断。」 | completed、transportFailure、reason |
 
-  变化了的格子写进交付记录与 PR 描述(都是失败识别的修正,不是回归)。再跑比对模式 `mvn -o test -Dtest=ModelWireBaselineTest`,Expected: PASS
+  变化了的格子写进交付记录与 PR 描述(都是失败识别的修正,不是回归)。`stall` 行的原始文案有两种形状(`Stream failed (SocketTimeoutException: timeout)` 与 `Stream failed (SocketTimeoutException: Read timed out)`),都简化成超时文案,基线里记的是简化后的;记录模式会连带重写 `bean-output-converter-format.json`(归 Task 13 Step 7),记录后用 `git checkout --` 还原。再跑比对模式 `mvn -o test -Dtest=ModelWireBaselineTest`,Expected: PASS
 - [ ] **Step 7:Commit** `fix(upgrade): 按底层异常类型识别传输故障,失败文案补上超时、连接不上与密钥无效`
 
 ### Task 12:JSON 形状基线转绿

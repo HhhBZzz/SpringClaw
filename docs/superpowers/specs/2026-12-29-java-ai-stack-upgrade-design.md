@@ -514,7 +514,7 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
   JSON,抛 `OpenAIInvalidDataException("Error reading response", 原因)`。读超时与整次超时的
   根文案都是 `timeout`。项目现在靠文案里的 `http 429`、`Read timed out` 判断是否切换供应商,
   升级后要改成按类型识别并补文案。SDK 给的信息只有「Request failed」「Stream failed」两句,
-  分不清是超时还是连不上,所以接入层转发这类错误时把最底层的原因拼进信息(实现见计划 Task 10)。
+  分不清是超时还是连不上,所以接入层转发这类错误时把原因拼进信息——取 cause 链上第一个带文案的 cause,不取最底层(2026-12-30 实测:OkHttp 上读超时的异常链有两种形状,最底层有时是掩盖了超时性质的 `SocketException(Socket closed)`;详见计划 Task 10 规则 2;实现见计划 Task 10)。
 - **Jedis 8.0.2(Boot 4.2.1 托管)删掉了 `JedisPooled`。** 项目唯一用到它的
   `EmbeddingConfig` 要改用 `RedisClient.builder()...build()`;2.1.1 的
   `RedisVectorStore.builder(RedisClient, EmbeddingModel)` 第一个参数的类型随之从

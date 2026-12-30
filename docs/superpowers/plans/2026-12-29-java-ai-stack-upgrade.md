@@ -573,7 +573,8 @@ callIsNotCheckedForTruncation()                      // call 返回的响应没�
 callIoFailureMessageCarriesRootCause()               // 上游 call 抛 new OpenAIIoException("Request failed", new ConnectException("Failed to connect to /127.0.0.1:5")) → 抛出的是 ModelCallException;getMessage() 含 "Request failed"、"Failed to connect" 与 "ConnectException";getCause() 是那个 OpenAIIoException
 ioFailureMessageCarriesRootCause()                   // 上游 Flux.error(new OpenAIIoException("Stream failed", new SocketTimeoutException("timeout"))) → error 是 ModelCallException;getMessage() 含 "timeout" 与 "SocketTimeoutException";getCause() 是那个 OpenAIIoException
 ioFailureMessageKeepsTimeoutOverDeeperSocketClosed() // 上游 Flux.error(new OpenAIIoException("Stream failed", 深层挂着 SocketException("Socket closed") 的 SocketTimeoutException("timeout")))——SocketTimeoutException 没有 (String, Throwable) 构造器,深层 cause 用 initCause 挂:`SocketTimeoutException timeout = new SocketTimeoutException("timeout"); timeout.initCause(new SocketException("Socket closed"));` → error 是 ModelCallException;getMessage() 含 "SocketTimeoutException" 与 "timeout"、不含 "Socket closed"(2026-12-30 补:真实读超时的异常链,见规则 2;同日更正构造写法)
-ioFailureMessageSkipsCauseWithoutMessage()             // 上游 Flux.error(new OpenAIIoException("Stream failed", new IOException(new ConnectException("Connection refused")))) → error 是 ModelCallException;getMessage() 含 "ConnectException" 与 "Connection refused"(2026-12-30 补)
+ioFailureMessageSkipsCauseWithoutMessage()             // 上游 Flux.error(new OpenAIIoException("Stream failed", 没有文案的外层 IOException,经 initCause 挂 ConnectException("Connection refused")))——不能用 new IOException(cause):JDK 会把它的信息设成 cause.toString(),用例就测不到「跳过」→ error 是 ModelCallException;getMessage() 以 "(ConnectException: Connection refused)" 结尾、不含 "IOException"(2026-12-30 补;同日更正构造写法并收紧断言,依据 Task 10 修复轮次 1 的重审)
+ioFailureWithoutAnyCauseMessageIsPassedThrough()    // 上游 Flux.error(new OpenAIIoException("Stream failed", new IOException()))(有 cause,但整条链上只有 SDK 那一句)→ 传出的是同一个对象(2026-12-30 补:规则 2 的「一个带文案的 cause 都没有就不包装」分支)
 ioFailureWithoutCauseIsPassedThrough()              // 上游 Flux.error(new OpenAIIoException("Stream failed"))(无 cause)→ 传出的是同一个对象
 httpErrorIsPassedThrough()                           // 上游 Flux.error(RateLimitException.builder().headers(Headers.builder().build()).build()) → 传出的是同一个对象(Headers 是 com.openai.core.http.Headers,SDK 里没有 HttpHeaders 这个类)
 optionsDelegate()
@@ -594,7 +595,7 @@ optionsDelegate()
 ### Task 11:失败识别改造
 
 **Files:**
-- Modify: `M/service/chat/impl/ModelTransportGuardService.java`(`isTransportFailure`)
+- Modify: `M/service/chat/impl/ModelTransportGuardService.java`(`isTransportFailure`、`rootMessage`)
 - Modify: `M/service/chat/impl/ChatResponsePolicyService.java`(`simplifyFailureReason`)
 - Modify: `T/com/springclaw/service/chat/impl/{ModelTransportGuardServiceTest,ChatResponsePolicyServiceTest}.java`
 - Modify: `T/com/springclaw/service/ai/ModelAccessGuardTest.java`、`T/com/springclaw/service/ai/ModelWireBaselineTest.java`、`TR/upgrade-baseline/failure-decisions.json`
@@ -632,6 +633,12 @@ plainRuntimeErrorIsNotTransportFailure()        // new IllegalStateException("x"
 
 - [ ] **Step 3:跑 `mvn -o test -Dtest='ModelAccessGuardTest,ModelTransportGuardServiceTest'`,Expected: `ModelTransportGuardServiceTest` 全过;`ModelAccessGuardTest` 除 `semanticRecallRunsOncePerRequestEvenWithToolCalls`(Task 13)外全过——`nonJsonSuccessResponseMustSwitch`、`rateLimitWithoutKeywordsMustSwitch`、`gatewayErrorSwitchesToNextProvider`、`stallLongerThanReadTimeoutEndsWithError` 都在内**
 - [ ] **Step 4:改 `simplifyFailureReason`,在 `ChatResponsePolicyServiceTest` 补 `timeoutVariantsMapToTimeoutText()`(现有文案规则不用改也能用:SDK 的报错文案固定是「<状态码>: <上游 message>」,所以 `429`、`503` 规则照旧匹配,新增的 `401`/`403` 规则也按状态码匹配。入参 → 期望:`"timeout"`、`"Stream failed (SocketTimeoutException: timeout)"`、`"Request failed (SocketTimeoutException: timeout)"`、`"connect timed out"` → 超时;`"Request failed (ConnectException: Failed to connect to /127.0.0.1:5)"`、`"Failed to connect to /127.0.0.1:5"` → 连接不上;`"Error reading response"`、`"Error reading response (JsonParseException: Unrecognized token 'not')"` → 无法解析;`"401: invalid api key"`、`"403: forbidden"` → 密钥文案)**
+- [ ] **Step 4b(2026-12-30 补):`ModelTransportGuardService.rootMessage` 遇到 `ModelCallException` 时用它的信息。** 原因:接入层(Task 10 规则 2)已经把原因选好、拼进了 `ModelCallException` 的信息,而 `rootMessage` 仍取 cause 链最底层——同一个读超时最底层有时是 `SocketException("Socket closed")`,于是 `lastReason` 与 `disabledModelReason`(模型不可用或冷却期间,各引擎给用户的兜底回答里用的就是它)跟着抖:一会儿原样透出 `Socket closed`,一会儿是超时文案;200 非 JSON 时最底层是 Jackson 解析报错的原文,也会原样进用户可见信息。改法(只增不改既有分支):沿 cause 链找到第一个信息非空的 `ModelCallException` 就返回它的信息;链上没有 `ModelCallException` 时照旧取最底层(HTTP 错误、`ModelStreamTruncatedException` 与其它异常的行为都不变;Step 6 的 8 行期望不受影响——`transportFailure` 由 `isTransportFailure` 决定,`coolsDown` 由 `shouldCooldownProvider` 决定,它按文案判断不中时还会沿链找 `SocketTimeoutException`,换成接入层的信息后 8 行的判定不变;以实测为准)。先在 `ModelTransportGuardServiceTest` 补用例,跑 `mvn -o test -Dtest=ModelTransportGuardServiceTest`,Expected: 新用例 FAIL(`disabledModelReason` 返回的是 `Socket closed`);实现后全过:
+
+```java
+modelCallFailureReasonUsesWrappedMessage()      // new ModelCallException("Stream failed (SocketTimeoutException: timeout)", new OpenAIIoException("Stream failed", 深层经 initCause 挂 SocketException("Socket closed") 的 SocketTimeoutException("timeout")));markProviderFailure("deepseek", …) 两次后 isModelCallEnabled(activeClient()) == false,disabledModelReason(activeClient()) 含 "上游模型响应超时"、不含 "Socket closed"
+```
+
 - [ ] **Step 5:自检**——把 `isTransportFailure` 临时退回只看文案:跑 `mvn -o test -Dtest=ModelAccessGuardTest`,`rateLimitWithoutKeywordsMustSwitch`、`gatewayErrorSwitchesToNextProvider` 与 `nonJsonSuccessResponseMustSwitch` 必须失败(`nonJsonSuccessResponseMustSwitch` 平时靠第 2 条里的 `IOException` 类型判断通过,它的文案「Error reading response」里没有任何关键词);还原
 - [ ] **Step 6:失败决策基线**:先把 `TR/upgrade-baseline/failure-decisions.json` 另存到 `/tmp/sc-upgrade/failure-decisions.old.json`;跑 `mvn -o test -Dtest=ModelWireBaselineTest -Dspringclaw.baseline.record=true`;新旧两份逐格对比(`reason` 里的端口号在旧基线里是占位符 `<port>`,见 Task 3)。`errorType` 每行都会变(异常换了类型),不算。其余只允许下表「与旧基线不同的格子」一列里的变化,出现表外的变化就查清原因再继续:
 
@@ -647,7 +654,7 @@ plainRuntimeErrorIsNotTransportFailure()        // new IllegalStateException("x"
 | `streamCut` | completed false、transportFailure true、coolsDown false、reason「上游模型服务连接中断。」 | completed、transportFailure、reason |
 
   变化了的格子写进交付记录与 PR 描述(都是失败识别的修正,不是回归)。`stall` 行的原始文案有两种形状(`Stream failed (SocketTimeoutException: timeout)` 与 `Stream failed (SocketTimeoutException: Read timed out)`),都简化成超时文案,基线里记的是简化后的;记录模式会连带重写 `bean-output-converter-format.json`(归 Task 13 Step 7),记录后用 `git checkout --` 还原。再跑比对模式 `mvn -o test -Dtest=ModelWireBaselineTest`,Expected: PASS
-- [ ] **Step 7:Commit** `fix(upgrade): 按底层异常类型识别传输故障,失败文案补上超时、连接不上与密钥无效`
+- [ ] **Step 7:Commit** `fix(upgrade): 按底层异常类型识别传输故障,失败文案补上超时、连接不上与密钥无效;冷却期间的原因改用接入层拼好的信息`
 
 ### Task 12:JSON 形状基线转绿
 

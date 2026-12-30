@@ -76,7 +76,9 @@ class PersistedJsonShapeBaselineTest {
 
     /**
      * 升级前后必须一致:{@code argumentsHash} 是拿 toolName、toolsetId 与 argumentsCanonicalJson 拼起来算的 SHA-256,
-     * 用户确认工具调用时靠它复算比对。Jackson 3 默认按字母序输出属性,ProbeArgs 的 JSON 会变、这个哈希跟着变。
+     * 用户确认工具调用时靠它复算比对。Jackson 3 默认开启的属性字母序(SORT_PROPERTIES_ALPHABETICALLY)只作用于
+     * getter/setter bean;record 的属性全是 creator 属性,仍按声明序输出(Map 保持插入序),所以 ProbeArgs 的 JSON
+     * 与这个哈希升级前后都不变。ProbeArgs 的字段故意不按字母序:字母序一旦真的生效,这个字面量会立刻对不上。
      */
     private static final String EXPECTED_ARGUMENTS_HASH =
             "6f23e31523585c219f08bad7f77bbbe7ccb29940ce09f7bc4b6fd3dff60d1be7";

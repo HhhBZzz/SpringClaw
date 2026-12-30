@@ -43,7 +43,11 @@ final class PersistedJsonFixtures {
     static final long COMPLETED_AT_PLACEHOLDER = 0L;
     static final String EVENT_ID_PLACEHOLDER = "<uuid>";
 
-    /** 字段故意不按字母序:Jackson 3 默认按字母序输出属性,同一个入参的 JSON 与哈希都会跟着变。 */
+    /**
+     * 字段故意不按字母序。Jackson 3 默认开启的属性字母序只作用于 getter/setter bean;record 的属性全是 creator 属性,
+     * 仍按声明序输出(Map 保持插入序),所以这个入参的 JSON 与哈希升级前后都不变。字段不按字母序仍然有意义:
+     * 字母序一旦真的对 record 生效,这份基线会立刻显形。
+     */
     record ProbeArgs(String zeta, int alpha) {
     }
 

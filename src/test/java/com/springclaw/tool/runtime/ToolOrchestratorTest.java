@@ -1,6 +1,6 @@
 package com.springclaw.tool.runtime;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.service.agent.AgentDecision;
 import com.springclaw.service.skill.SkillService;
 import com.springclaw.service.skill.script.ScriptSkillCatalogService;

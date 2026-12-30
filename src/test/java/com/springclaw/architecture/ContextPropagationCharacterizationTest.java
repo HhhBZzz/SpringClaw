@@ -1,6 +1,6 @@
 package com.springclaw.architecture;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.domain.entity.AgentSession;
 import com.springclaw.domain.entity.MessageEvent;
 import com.springclaw.dto.chat.ChatRequest;

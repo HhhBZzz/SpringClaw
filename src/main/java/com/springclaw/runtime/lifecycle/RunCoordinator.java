@@ -1,6 +1,6 @@
 package com.springclaw.runtime.lifecycle;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.runtime.contract.CompletionDecision;
 import com.springclaw.runtime.contract.ContextSnapshot;
 import com.springclaw.runtime.contract.ExecutionDecision;

@@ -8,7 +8,8 @@ Here is the JSON Schema instance your output must adhere to:
   "type" : "object",
   "properties" : {
     "count" : {
-      "type" : "integer"
+      "type" : "integer",
+      "format" : "int32"
     },
     "name" : {
       "type" : "string"

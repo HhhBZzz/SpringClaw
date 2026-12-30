@@ -11,7 +11,6 @@ import com.springclaw.service.usage.TokenCacheUsageExtractor;
 import com.springclaw.testsupport.ScriptedModelServer;
 import com.springclaw.testsupport.ScriptedModelServer.StreamPiece;
 import com.springclaw.testsupport.ScriptedModelServer.Usage;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -253,13 +252,12 @@ class ModelAccessGuardTest {
                     .call().content();
 
             assertThat(result).isEqualTo("hi");
-            verify(memoryService, times(1)).recallBySession(eq("s-1"), anyString(), anyInt());
+            // 计数不按会话 ID 过滤:advisor 链若随工具调用重跑,第二次哪怕拿到空串也要变红
+            verify(memoryService, times(1)).recallBySession(anyString(), anyString(), anyInt());
+            verify(memoryService).recallBySession(eq("s-1"), eq("你好"), eq(8));
         }
     }
 
-    @Disabled("旧栈现状:TokenCacheUsageExtractor 只认 get/is 风格的访问器,读不到 OpenAiApi.Usage 这类 record 里的"
-            + " prompt_tokens_details.cached_tokens,hitTokens 为 null(rawUsageJson 里其实有 cached_tokens:5);"
-            + "设计文档附录 A「现状实测」未登记这条;升级后在 Task 10/11 启用")
     @Test
     void cachedPromptTokensAreReported() throws Exception {
         try (TwoProviders providers = servers()) {
@@ -274,8 +272,6 @@ class ModelAccessGuardTest {
         }
     }
 
-    @Disabled("旧栈现状:见设计文档附录 A「现状实测」;升级后在 Task 10/11 启用。"
-            + "现状:半截流被当成正常结束,completed=true、error=null")
     @Test
     void streamCutMidStreamMustFail() throws Exception {
         try (TwoProviders providers = servers()) {
@@ -292,8 +288,6 @@ class ModelAccessGuardTest {
         }
     }
 
-    @Disabled("旧栈现状:见设计文档附录 A「现状实测」;升级后在 Task 10/11 启用。"
-            + "现状:429 只认响应体里的 rate limit / too many requests 关键词,没有关键词就不算传输故障,原样抛出 NonTransientAiException")
     @Test
     void rateLimitWithoutKeywordsMustSwitch() throws Exception {
         try (TwoProviders providers = servers()) {

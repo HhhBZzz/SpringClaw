@@ -1,8 +1,7 @@
 package com.springclaw.runtime.lifecycle;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.runtime.contract.RunEvent;
 import com.springclaw.runtime.contract.RunState;
 import com.springclaw.runtime.contract.RunStatus;
@@ -29,9 +28,7 @@ public class MySqlRunLifecycleStore implements RunLifecycleStore {
             ObjectMapper objectMapper
     ) {
         this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate");
-        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper")
-                .copy()
-                .registerModule(new JavaTimeModule());
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
     }
 
     @Override
@@ -256,7 +253,7 @@ public class MySqlRunLifecycleStore implements RunLifecycleStore {
     private String write(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("runtime lifecycle JSON write failed", ex);
         }
     }
@@ -264,7 +261,7 @@ public class MySqlRunLifecycleStore implements RunLifecycleStore {
     private <T> T read(String json, Class<T> type) {
         try {
             return objectMapper.readValue(json, type);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("runtime lifecycle JSON read failed", ex);
         }
     }

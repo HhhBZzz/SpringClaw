@@ -1,7 +1,7 @@
 package com.springclaw.service.task.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.springclaw.domain.entity.ScheduledTaskExecution;
 import com.springclaw.mapper.ScheduledTaskExecutionMapper;
 import com.springclaw.service.task.ScheduledTaskExecutionService;

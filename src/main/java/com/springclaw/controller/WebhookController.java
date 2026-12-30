@@ -1,7 +1,7 @@
 package com.springclaw.controller;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.common.response.ApiResponse;
 import com.springclaw.dto.webhook.WebhookDispatchResponse;
@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.io.IOException;
 import java.util.Map;
 
 /**
@@ -77,7 +76,8 @@ public class WebhookController {
         try {
             return objectMapper.readValue(rawBody, new TypeReference<>() {
             });
-        } catch (IOException ex) {
+        } catch (RuntimeException ex) {
+            // Jackson 3 的 readValue 只抛非受检 JacksonException(是 RuntimeException),不再有受检 IOException
             throw new BusinessException(40040, "Webhook 负载解析失败");
         }
     }

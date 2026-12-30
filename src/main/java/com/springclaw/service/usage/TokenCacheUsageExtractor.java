@@ -1,7 +1,6 @@
 package com.springclaw.service.usage;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.util.StringUtils;
 
@@ -142,7 +141,7 @@ public final class TokenCacheUsageExtractor {
                 return json.substring(0, MAX_RAW_JSON_CHARS);
             }
             return json;
-        } catch (JsonProcessingException | RuntimeException ex) {
+        } catch (RuntimeException ex) {
             return "";
         }
     }

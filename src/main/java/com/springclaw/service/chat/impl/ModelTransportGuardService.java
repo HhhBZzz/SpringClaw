@@ -1,9 +1,14 @@
 package com.springclaw.service.chat.impl;
 
+import com.openai.errors.OpenAIIoException;
+import com.openai.errors.OpenAIInvalidDataException;
+import com.openai.errors.OpenAIRetryableException;
+import com.openai.errors.OpenAIServiceException;
 import com.springclaw.service.ai.AiProviderService;
+import com.springclaw.service.ai.ModelCallException;
+import com.springclaw.service.ai.ModelStreamTruncatedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.retry.TransientAiException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -159,12 +164,18 @@ public class ModelTransportGuardService {
         Throwable current = throwable;
         while (current != null) {
             if (current instanceof ResourceAccessException
-                    || current instanceof TransientAiException
+                    || current instanceof ModelStreamTruncatedException
+                    || current instanceof OpenAIIoException
+                    || current instanceof OpenAIInvalidDataException
+                    || current instanceof OpenAIRetryableException
                     || current instanceof SSLException
                     || current instanceof SocketTimeoutException
                     || current instanceof ConnectException
                     || current instanceof IOException) {
                 return true;
+            }
+            if (current instanceof OpenAIServiceException serviceError) {
+                return isRetryableStatus(serviceError.statusCode());
             }
             if (looksLikeTemporaryUpstreamFailure(current.getMessage())) {
                 return true;
@@ -172,6 +183,10 @@ public class ModelTransportGuardService {
             current = current.getCause();
         }
         return false;
+    }
+
+    private static boolean isRetryableStatus(int statusCode) {
+        return statusCode == 408 || statusCode == 429 || statusCode >= 500;
     }
 
     private boolean looksLikeTemporaryUpstreamFailure(String message) {
@@ -218,6 +233,10 @@ public class ModelTransportGuardService {
         Throwable current = throwable;
         Throwable last = throwable;
         while (current != null) {
+            // 接入层已把根因拼进 ModelCallException 的信息;再往下取会拿到 Socket closed 这类掩盖了超时性质的底层异常
+            if (current instanceof ModelCallException && StringUtils.hasText(current.getMessage())) {
+                return current.getMessage();
+            }
             last = current;
             current = current.getCause();
         }

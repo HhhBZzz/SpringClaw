@@ -1,7 +1,7 @@
 package com.springclaw.strategy.channel.outbound.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.common.support.ConversationScopeSupport;
 import com.springclaw.strategy.channel.model.UnifiedInboundMessage;
@@ -162,7 +162,7 @@ public class FeishuChannelOutboundAdapter implements ChannelOutboundAdapter {
         }
         try {
             return objectMapper.writeValueAsString(Map.of("text", safeText));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new BusinessException(50025, "飞书消息序列化失败: " + ex.getMessage());
         }
     }

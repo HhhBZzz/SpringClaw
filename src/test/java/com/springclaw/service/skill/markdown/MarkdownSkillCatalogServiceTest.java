@@ -1,6 +1,6 @@
 package com.springclaw.service.skill.markdown;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.service.skill.SkillDefinition;
 import com.springclaw.service.skill.bundle.SkillCatalogService;
 import org.junit.jupiter.api.Assertions;

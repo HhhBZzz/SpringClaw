@@ -4,12 +4,6 @@ import com.springclaw.common.exception.BusinessException;
 import com.springclaw.config.ai.SpringClawAiProperties;
 import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.model.tool.ToolCallingManager;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.retry.support.RetryTemplate;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.util.List;
 
@@ -174,11 +168,6 @@ class AiProviderServiceTest {
         properties.getProviders().getDeepSeek().setModels(List.of("deepseek-v4-pro"));
         properties.setActiveProvider("deepseek");
 
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("restClientBuilder", RestClient.builder());
-        beanFactory.addBean("webClientBuilder", WebClient.builder());
-        ObjectProvider<RestClient.Builder> restProvider = beanFactory.getBeanProvider(RestClient.Builder.class);
-        ObjectProvider<WebClient.Builder> webProvider = beanFactory.getBeanProvider(WebClient.Builder.class);
         AiProviderStateService stateService = mock(AiProviderStateService.class);
         when(stateService.resolvePreferredProvider("deepseek")).thenReturn("deepseek");
         when(stateService.resolvePreferredModel("deepseek", "deepseek-v4-pro")).thenReturn("deepseek-reasoner");
@@ -189,11 +178,7 @@ class AiProviderServiceTest {
         AiProviderService service = new AiProviderService(
                 properties,
                 stateService,
-                mock(ToolCallingManager.class),
-                RetryTemplate.builder().maxAttempts(1).build(),
                 ObservationRegistry.NOOP,
-                restProvider,
-                webProvider,
                 key -> ""
         );
 
@@ -211,11 +196,6 @@ class AiProviderServiceTest {
         properties.getProviders().getDeepSeek().setModels(List.of("deepseek-v4-pro"));
         properties.setActiveProvider("deepseek");
 
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("restClientBuilder", RestClient.builder());
-        beanFactory.addBean("webClientBuilder", WebClient.builder());
-        ObjectProvider<RestClient.Builder> restProvider = beanFactory.getBeanProvider(RestClient.Builder.class);
-        ObjectProvider<WebClient.Builder> webProvider = beanFactory.getBeanProvider(WebClient.Builder.class);
         AiProviderStateService stateService = mock(AiProviderStateService.class);
         when(stateService.resolvePreferredProvider("deepseek")).thenReturn("deepseek");
         when(stateService.resolvePreferredModel("deepseek", "deepseek-v4-pro")).thenReturn("deepseek-chat");
@@ -226,11 +206,7 @@ class AiProviderServiceTest {
         AiProviderService service = new AiProviderService(
                 properties,
                 stateService,
-                mock(ToolCallingManager.class),
-                RetryTemplate.builder().maxAttempts(1).build(),
                 ObservationRegistry.NOOP,
-                restProvider,
-                webProvider,
                 key -> ""
         );
 
@@ -255,12 +231,6 @@ class AiProviderServiceTest {
         properties.getProviders().getDeepSeek().setModels(List.of("deepseek-v4-pro"));
         properties.setActiveProvider("primary");
 
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("restClientBuilder", RestClient.builder());
-        beanFactory.addBean("webClientBuilder", WebClient.builder());
-        ObjectProvider<RestClient.Builder> restProvider = beanFactory.getBeanProvider(RestClient.Builder.class);
-        ObjectProvider<WebClient.Builder> webProvider = beanFactory.getBeanProvider(WebClient.Builder.class);
-        RetryTemplate retryTemplate = RetryTemplate.builder().maxAttempts(1).build();
         AiProviderStateService stateService = mock(AiProviderStateService.class);
         when(stateService.resolvePreferredProvider("primary")).thenReturn("qwen");
         when(stateService.resolvePreferredModel("coding-plan", "qwen3.5-plus")).thenReturn("qwen3-coder-plus");
@@ -271,11 +241,7 @@ class AiProviderServiceTest {
         AiProviderService service = new AiProviderService(
                 properties,
                 stateService,
-                mock(ToolCallingManager.class),
-                retryTemplate,
                 ObservationRegistry.NOOP,
-                restProvider,
-                webProvider,
                 key -> switch (key) {
                     case "SPRINGCLAW_AI_ACTIVE_PROVIDER" -> "coding-plan";
                     case "SPRINGCLAW_CODING_PLAN_MODEL" -> "qwen3.5-plus";
@@ -304,28 +270,18 @@ class AiProviderServiceTest {
     }
 
     @Test
-    void shouldUseNonDuplicatedPathsForBaseUrlsEndingWithV1() {
-        assertThat(AiProviderService.sanitizeBaseUrl("https://coding.dashscope.aliyuncs.com/v1/"))
+    void normalizeBaseUrlAppendsV1OnlyWhenMissing() {
+        assertThat(OpenAiClients.normalizeBaseUrl("https://api.zhongzhuan.win"))
+                .isEqualTo("https://api.zhongzhuan.win/v1");
+        assertThat(OpenAiClients.normalizeBaseUrl("https://coding.dashscope.aliyuncs.com/v1"))
                 .isEqualTo("https://coding.dashscope.aliyuncs.com/v1");
-
-        AiProviderService.RequestPaths codingPlanPaths =
-                AiProviderService.resolveApiPaths("https://coding.dashscope.aliyuncs.com/v1");
-        assertThat(codingPlanPaths.completionsPath()).isEqualTo("/chat/completions");
-        assertThat(codingPlanPaths.embeddingsPath()).isEqualTo("/embeddings");
-
-        AiProviderService.RequestPaths primaryPaths =
-                AiProviderService.resolveApiPaths("https://api.zhongzhuan.win");
-        assertThat(primaryPaths.completionsPath()).isEqualTo("/v1/chat/completions");
-        assertThat(primaryPaths.embeddingsPath()).isEqualTo("/v1/embeddings");
+        assertThat(OpenAiClients.normalizeBaseUrl("https://coding.dashscope.aliyuncs.com/v1/"))
+                .isEqualTo("https://coding.dashscope.aliyuncs.com/v1");
+        assertThat(OpenAiClients.normalizeBaseUrl("https://ark.cn-beijing.volces.com/api/coding/v3"))
+                .isEqualTo("https://ark.cn-beijing.volces.com/api/coding/v3");
     }
 
     private AiProviderService newService(SpringClawAiProperties properties) {
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("restClientBuilder", RestClient.builder());
-        beanFactory.addBean("webClientBuilder", WebClient.builder());
-        ObjectProvider<RestClient.Builder> restProvider = beanFactory.getBeanProvider(RestClient.Builder.class);
-        ObjectProvider<WebClient.Builder> webProvider = beanFactory.getBeanProvider(WebClient.Builder.class);
-        RetryTemplate retryTemplate = RetryTemplate.builder().maxAttempts(1).build();
         AiProviderStateService stateService = mock(AiProviderStateService.class);
         when(stateService.resolvePreferredProvider("primary")).thenReturn("primary");
         when(stateService.resolvePreferredModel(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
@@ -334,11 +290,7 @@ class AiProviderServiceTest {
         return new AiProviderService(
                 properties,
                 stateService,
-                mock(ToolCallingManager.class),
-                retryTemplate,
                 ObservationRegistry.NOOP,
-                restProvider,
-                webProvider,
                 key -> ""
         );
     }

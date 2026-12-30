@@ -1,7 +1,7 @@
 package com.springclaw.service.chat.impl;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.domain.entity.AgentSession;
 import com.springclaw.service.agent.AgentDecision;
 import com.springclaw.service.agent.AgentRunTraceService;

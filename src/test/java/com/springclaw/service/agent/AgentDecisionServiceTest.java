@@ -1,6 +1,6 @@
 package com.springclaw.service.agent;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.service.ai.AiProviderService;
 import com.springclaw.service.chat.impl.ModelCallExecutor;
 import com.springclaw.service.chat.impl.ModelTransportGuardService;

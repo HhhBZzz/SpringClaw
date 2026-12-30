@@ -8,12 +8,6 @@ import com.springclaw.service.usage.ModelCallMetricsService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.model.tool.ToolCallingManager;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.retry.support.RetryTemplate;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.net.SocketTimeoutException;
 import java.util.List;
@@ -173,12 +167,6 @@ class ModelCallExecutorTest {
         properties.getProviders().getQwen().setModels(List.of("qwen3.5-plus"));
         properties.setActiveProvider("coding-plan");
 
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("restClientBuilder", RestClient.builder());
-        beanFactory.addBean("webClientBuilder", WebClient.builder());
-        ObjectProvider<RestClient.Builder> restProvider = beanFactory.getBeanProvider(RestClient.Builder.class);
-        ObjectProvider<WebClient.Builder> webProvider = beanFactory.getBeanProvider(WebClient.Builder.class);
-        RetryTemplate retryTemplate = RetryTemplate.builder().maxAttempts(1).build();
         AiProviderStateService stateService = mock(AiProviderStateService.class);
         when(stateService.resolvePreferredProvider("coding-plan")).thenReturn("coding-plan");
         when(stateService.resolvePreferredModel(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
@@ -187,11 +175,8 @@ class ModelCallExecutorTest {
         return new AiProviderService(
                 properties,
                 stateService,
-                mock(ToolCallingManager.class),
-                retryTemplate,
                 ObservationRegistry.NOOP,
-                restProvider,
-                webProvider
+                key -> ""
         );
     }
 }

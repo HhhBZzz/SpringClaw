@@ -1,6 +1,6 @@
 package com.springclaw.service.proposal;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.tool.runtime.CapabilityRegistry;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;

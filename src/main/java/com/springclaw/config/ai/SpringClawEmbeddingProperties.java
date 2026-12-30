@@ -15,7 +15,6 @@ public class SpringClawEmbeddingProperties {
     private boolean enabled = false;
     private String apiKey = "";
     private String baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1";
-    private String embeddingsPath = "/embeddings";
     private String model = "text-embedding-v4";
     private Integer dimensions = 1024;
 
@@ -49,14 +48,6 @@ public class SpringClawEmbeddingProperties {
 
     public void setModel(String model) {
         this.model = model;
-    }
-
-    public String getEmbeddingsPath() {
-        return embeddingsPath;
-    }
-
-    public void setEmbeddingsPath(String embeddingsPath) {
-        this.embeddingsPath = embeddingsPath;
     }
 
     public Integer getDimensions() {

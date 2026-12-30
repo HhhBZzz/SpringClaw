@@ -48,7 +48,7 @@ public class PythonSkillExecutor implements SkillExecutor {
         }
         try {
             // 严格解析：只有合法 JSON object 才走 args 路径，避免 "{整理BTC价格}" 等自然语言被误判为 JSON
-            return new com.fasterxml.jackson.databind.ObjectMapper().readTree(trimmed).isObject();
+            return new tools.jackson.databind.ObjectMapper().readTree(trimmed).isObject();
         } catch (Exception ex) {
             return false;
         }

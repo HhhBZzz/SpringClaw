@@ -12,13 +12,7 @@ import io.micrometer.observation.ObservationRegistry;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
-import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.retry.support.RetryTemplate;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
 
 import java.io.IOException;
@@ -98,18 +92,10 @@ final class ModelAccessTestSupport {
     }
 
     /**
-     * 与 AiProviderServiceTest.newService 同一写法,只有工具管理器不同:旧栈(Spring AI 1.1.2)的 ChatClient 不自动注册
-     * ToolCallAdvisor,工具循环在 OpenAiChatModel 内部、用的是传给它的管理器,所以这里必须是能真正执行工具的
-     * {@link ToolCallingManager#builder()}(生产环境由 ToolCallingAutoConfiguration 提供同款),mock 会在工具循环里 NPE。
-     * 环境变量一律读成空串,不碰机器上的真实密钥。
+     * AiProviderServiceTest.newService 同款:4 参构造器、环境变量一律读成空串,不碰机器上的真实密钥。
+     * 工具管理器不再传给 AiProviderService——新栈(Spring AI 2.1.x)ChatClient 自带默认管理器。
      */
     static AiProviderService service(SpringClawAiProperties properties) {
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("restClientBuilder", RestClient.builder());
-        beanFactory.addBean("webClientBuilder", WebClient.builder());
-        ObjectProvider<RestClient.Builder> restProvider = beanFactory.getBeanProvider(RestClient.Builder.class);
-        ObjectProvider<WebClient.Builder> webProvider = beanFactory.getBeanProvider(WebClient.Builder.class);
-        RetryTemplate retryTemplate = RetryTemplate.builder().maxAttempts(1).build();
         AiProviderStateService stateService = mock(AiProviderStateService.class);
         when(stateService.resolvePreferredProvider("primary")).thenReturn("primary");
         when(stateService.resolvePreferredModel(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
@@ -118,11 +104,7 @@ final class ModelAccessTestSupport {
         return new AiProviderService(
                 properties,
                 stateService,
-                ToolCallingManager.builder().build(),
-                retryTemplate,
                 ObservationRegistry.NOOP,
-                restProvider,
-                webProvider,
                 key -> ""
         );
     }

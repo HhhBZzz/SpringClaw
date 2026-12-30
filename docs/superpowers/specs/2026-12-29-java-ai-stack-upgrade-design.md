@@ -325,7 +325,7 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
 | R1 | 供应商兼容:全部走 OpenAI 兼容接口,新底层换成了官方 SDK,对非官方端点的行为未知 | 高 | 假服务器做协议测试;A7 每个真实供应商冒烟;上线后先观察;供应商故障切换兜底 |
 | R2 | 流式停顿与超时行为变化(Reactor Netty 换成 OkHttp) | 中 | A0 固定现状;A2 复刻;假服务器模拟中途停顿。现状实测见附录 A「现状实测」:流被掐断被当成完整回答、流式读超时不算传输故障,两者都是既有缺陷;前者升级后仍存在(见 D4),在 A2 补上判断 |
 | R3 | 重试策略变化 | 中 | A0 固定 429 场景;A2 定数值 |
-| R4 | Jackson 3 的若干默认值与 Jackson 2 不同 | 中 | A0 的 JSON 形状快照;逐个核对手写 mapper;官方对齐开关只作兜底,用了要在 PR 里写明原因。2026-12-29 按代码与 jar 核实的适用范围:项目没有自定义 `toString()` 的枚举(`RunEventType` 用的是 `@JsonValue`),落库的记录里没有 `Duration` 字段;`Instant` 字段很多(Run 状态、Run 事件等),注入的 JSON 对象升级前后都把时间写成字符串(Boot 3.5.7 的自动配置把「时间写成数字」「时长写成数字」预设为关,Jackson 3 的默认值也是关)。会变的是三处:对象属性的输出顺序改为字母序(读回不受影响;靠文本算哈希的工具调用快照 `argsHash` 由 A0 的基线固定),以及「值后面还有内容」「字段为 null 却转成原始类型」两项解析开关(见 D9) |
+| R4 | Jackson 3 的若干默认值与 Jackson 2 不同 | 中 | A0 的 JSON 形状快照;逐个核对手写 mapper;官方对齐开关只作兜底,用了要在 PR 里写明原因。2026-12-29 按代码与 jar 核实的适用范围:项目没有自定义 `toString()` 的枚举(`RunEventType` 用的是 `@JsonValue`),落库的记录里没有 `Duration` 字段;`Instant` 字段很多(Run 状态、Run 事件等),注入的 JSON 对象升级前后都把时间写成字符串(Boot 3.5.7 的自动配置把「时间写成数字」「时长写成数字」预设为关,Jackson 3 的默认值也是关)。会变的是三处:非 creator 属性(典型的 getter/setter bean)的输出顺序改为字母序(属性全由 creator 提供的类——`record`、带 `@JsonCreator` 且参数就是全部属性的类——仍按声明序;既有 creator 又有别的 getter/setter 属性的类,creator 属性在前按声明序、其余按字母序;`Map` 保持插入序——2026-12-30 实测更正,原写「对象属性的输出顺序改为字母序」,同日按重审意见补全;读回不受影响;靠文本算哈希的工具调用快照 `argsHash` 由 A0 的基线固定,升级后字面量没变),以及「值后面还有内容」「字段为 null 却转成原始类型」两项解析开关(见 D9) |
 | R5 | 持久化 JSON 新旧互读:MySQL 审计/快照/提案/生命周期,Redis 短期记忆与异步结果,工作区文件 | 中 | A5 互读测试;写清每一处格式是否变化 |
 | R6 | Flyway 11 → 12,线上已有 schema history | 中 | A5 在副本上验证。这是上线的硬门禁:新版本跑过之后旧版本起不来,就不上线。上线前备份 schema history 表 |
 | R7 | Redis 向量索引的键或索引格式可能不兼容 | 中 | 向量是从 MySQL 事实源派生的索引;不兼容就重建,提供重建步骤,并告知会产生一次嵌入调用。2026-12-29 对比两版源码:记录的键、字段、建索引语句一致,新版本只是在写入和查询前多了一步向量归一化;预期不需要重建,由真实 Redis 上的集成测试确认。归一化的一个连带后果(2026-12-30 读 2.1.1 字节码确认:`doAdd` 在余弦距离下写入前归一化,`normalize` 新建数组、不就地修改入参):护栏测试里比对向量记录内容的那一条,在新栈上会与旧栈记的基线不一致(固定向量写进去被归一化),计划 Task 14 把它改为比对 `after-upgrade/` 下的基线;新旧记录的向量一个归一化过、一个没有,余弦相似度不受影响,混存不影响召回 |
@@ -472,6 +472,13 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
   `mock-maker-subclass`(用子类方式造模拟对象),不能模拟 final 类。
 - `@SpringBootTest` 从 4.0 起不再自带 MockMvc,要加 `@AutoConfigureMockMvc`(项目用到
   MockMvc 的 3 个测试里,两个完整上下文测试已有,一个是 `standaloneSetup`,不受影响)。
+- (2026-12-30 实测补记)`spring-boot-starter-test-classic` 会带入 `spring-boot-security-test`;
+  它的 `META-INF/spring/org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc.imports`
+  列了 `spring-boot-security` 里的 4 个自动配置类,类路径上没有那个 jar 时,带
+  `@AutoConfigureMockMvc` 的上下文起不来(`Unable to read meta-data for class
+  org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration`)。项目不用
+  Spring Security,处理是在这个 starter 上排除 `spring-boot-security-test`(只动测试类路径;
+  见计划 Task 14 Step 1)。
 - Jedis 新旧两版的客户端类不同(读两版 jar 核实):旧栈经 Spring AI 的 Redis 向量库带入的是
   Jedis 6,只有 `JedisPooled`;8.0.2 删了 `JedisPooled`,用 `RedisClient`。同一段建客户端的
   代码在两个栈上编译不过,真实 Redis 上的测试要按栈各写一份。
@@ -514,7 +521,7 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
   JSON,抛 `OpenAIInvalidDataException("Error reading response", 原因)`。读超时与整次超时的
   根文案都是 `timeout`。项目现在靠文案里的 `http 429`、`Read timed out` 判断是否切换供应商,
   升级后要改成按类型识别并补文案。SDK 给的信息只有「Request failed」「Stream failed」两句,
-  分不清是超时还是连不上,所以接入层转发这类错误时把最底层的原因拼进信息(实现见计划 Task 10)。
+  分不清是超时还是连不上,所以接入层转发这类错误时把原因拼进信息——取 cause 链上第一个带文案的 cause,不取最底层(2026-12-30 实测:OkHttp 上读超时的异常链有两种形状,最底层有时是掩盖了超时性质的 `SocketException(Socket closed)`;详见计划 Task 10 规则 2;实现见计划 Task 10)。
 - **Jedis 8.0.2(Boot 4.2.1 托管)删掉了 `JedisPooled`。** 项目唯一用到它的
   `EmbeddingConfig` 要改用 `RedisClient.builder()...build()`;2.1.1 的
   `RedisVectorStore.builder(RedisClient, EmbeddingModel)` 第一个参数的类型随之从
@@ -531,6 +538,10 @@ Spring AI 适配 / 测试拆成可单独审阅的提交);PR-2 收尾(A6)。A7、
 - 2.1 起:Message Parts;`ChatMemory` 与 `MessageChatMemoryAdvisor` 弃用(3.0 移除),
   运行时行为不变;OpenAI 聊天模块把 `reasoning_content` 作为 `ReasoningPart` 并在后续
   请求里回放。
+- (2026-12-30 实测补记)2.1.1 的 `BeanOutputConverter.getFormat()` 给模型看的 schema 里,
+  `int` 字段多了 `"format" : "int32"`;字段、类型、必填都没变。`convert()` 不是 schema
+  校验器(多出的属性照样接受、缺必填字段得到 null),这一点与 1.1.2 一致。项目只把
+  `getFormat()` 当提示文本注入四个引擎,没有把它作为接口参数发给模型的代码。
 - `OpenAiChatOptions` 有 `replayReasoningContent` 选项及对应的 builder 方法。
 - `ChatClient.tools(Object...)` 与 `CallAdvisor`、`StreamAdvisor` 及对应的 Chain 接口
   在 2.1.1 里仍然存在。

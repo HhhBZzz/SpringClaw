@@ -1,6 +1,6 @@
 package com.springclaw.service.task;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.springclaw.domain.entity.ScheduledTask;
 
 import java.time.LocalDateTime;

@@ -5,7 +5,7 @@ import com.springclaw.service.skill.bundle.SkillBundleDefinition;
 import com.springclaw.service.skill.bundle.SkillCatalogService;
 import com.springclaw.service.skill.bundle.SkillUsageRecord;
 import com.springclaw.service.skill.bundle.SkillUsageService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.tool.runtime.ToolPackDescriptor;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.beans.factory.annotation.Autowired;

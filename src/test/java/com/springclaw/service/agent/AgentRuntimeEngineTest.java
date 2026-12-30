@@ -417,7 +417,7 @@ class AgentRuntimeEngineTest {
                 conversationAdvisorSupport,
                 modelTransportGuardService,
                 new ChatResponsePolicyService(""),
-                new com.fasterxml.jackson.databind.ObjectMapper(),
+                new tools.jackson.databind.ObjectMapper(),
                 new CapabilityRegistry(List.of(
                         CapabilityRegistry.entryForTest("weather", "web",
                                 new String[]{"天气", "weather", "wttr.in"}, true, "read", "查询天气")

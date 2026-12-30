@@ -2,6 +2,8 @@ package com.springclaw.service.chat.impl;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ChatResponsePolicyServiceTest {
@@ -51,6 +53,46 @@ class ChatResponsePolicyServiceTest {
         assertThat(reply).contains("上游模型响应超时");
         assertThat(reply).doesNotContain("Read timed out");
         assertThat(reply).doesNotContain("SocketTimeoutException");
+    }
+
+    @Test
+    void timeoutVariantsMapToTimeoutText() {
+        // 连接类文案里带 timeout 的要先落到超时那一条
+        for (String reason : List.of("timeout",
+                "Stream failed (SocketTimeoutException: timeout)",
+                "Request failed (SocketTimeoutException: timeout)",
+                "connect timed out",
+                "Request failed (ConnectException: connect timed out)")) {
+            assertThat(service.simplifyFailureReason(reason)).as("reason <%s>", reason)
+                    .isEqualTo("上游模型响应超时，已超过本地等待时间。");
+        }
+    }
+
+    @Test
+    void connectFailureVariantsMapToConnectText() {
+        for (String reason : List.of("Request failed (ConnectException: Failed to connect to /127.0.0.1:5)",
+                "Failed to connect to /127.0.0.1:5",
+                "Request failed (ConnectException: Connection refused)")) {
+            assertThat(service.simplifyFailureReason(reason)).as("reason <%s>", reason)
+                    .isEqualTo("连接不上上游模型服务。");
+        }
+    }
+
+    @Test
+    void unparsableResponseMapsToFixedText() {
+        for (String reason : List.of("Error reading response",
+                "Error reading response (JsonParseException: Unrecognized token 'not')")) {
+            assertThat(service.simplifyFailureReason(reason)).as("reason <%s>", reason)
+                    .isEqualTo("上游模型服务返回了无法解析的内容。");
+        }
+    }
+
+    @Test
+    void authRejectionMapsToKeyTextWithoutEchoingUpstreamMessage() {
+        for (String reason : List.of("401: invalid api key", "403: forbidden")) {
+            assertThat(service.simplifyFailureReason(reason)).as("reason <%s>", reason)
+                    .isEqualTo("上游模型服务拒绝了请求，当前供应商的密钥无效或没有权限。");
+        }
     }
 
     @Test

@@ -1,6 +1,6 @@
 package com.springclaw.tool.pack;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.common.exception.BusinessException;
 import com.springclaw.service.skill.runtime.SkillRuntimeService;
 import com.springclaw.service.skill.script.ScriptSkillCatalogService;

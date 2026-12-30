@@ -1,7 +1,7 @@
 package com.springclaw.tool.runtime.impl;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.springclaw.service.agent.AgentRunTraceService;
 import com.springclaw.service.event.MessageEventService;
 import com.springclaw.tool.runtime.CapabilityRegistry;

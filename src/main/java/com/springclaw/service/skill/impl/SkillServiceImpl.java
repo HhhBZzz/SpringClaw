@@ -2,7 +2,7 @@ package com.springclaw.service.skill.impl;
 
 import com.springclaw.common.util.TextUtils;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.springclaw.domain.entity.SkillDescriptor;
 import com.springclaw.domain.entity.SkillPolicy;
 import com.springclaw.mapper.SkillDescriptorMapper;

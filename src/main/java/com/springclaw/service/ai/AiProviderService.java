@@ -7,14 +7,10 @@ import io.micrometer.observation.ObservationRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * OpenAI-compatible 模型提供方管理。
  */
 @Service
-public class AiProviderService {
+public class AiProviderService implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(AiProviderService.class);
 
@@ -41,41 +37,18 @@ public class AiProviderService {
     @Autowired
     public AiProviderService(SpringClawAiProperties aiProperties,
                              AiProviderStateService aiProviderStateService,
-                             ToolCallingManager toolCallingManager,
-                             RetryTemplate retryTemplate,
-                             ObservationRegistry observationRegistry,
-                             ObjectProvider<RestClient.Builder> restClientBuilderProvider,
-                             ObjectProvider<WebClient.Builder> webClientBuilderProvider) {
-        this(
-                aiProperties,
-                aiProviderStateService,
-                toolCallingManager,
-                retryTemplate,
-                observationRegistry,
-                restClientBuilderProvider,
-                webClientBuilderProvider,
-                System.getenv()::get
-        );
+                             ObservationRegistry observationRegistry) {
+        this(aiProperties, aiProviderStateService, observationRegistry, System.getenv()::get);
     }
 
-    AiProviderService(SpringClawAiProperties aiProperties,
-                      AiProviderStateService aiProviderStateService,
-                      ToolCallingManager toolCallingManager,
-                      RetryTemplate retryTemplate,
-                      ObservationRegistry observationRegistry,
-                      ObjectProvider<RestClient.Builder> restClientBuilderProvider,
-                      ObjectProvider<WebClient.Builder> webClientBuilderProvider,
-                      Function<String, String> envLookup) {
+    // public:ModelCallExecutorTest、LocalSkillFallbackServiceTest 等跨包测试直接 new(4 参,环境变量读成空串)
+    public AiProviderService(SpringClawAiProperties aiProperties,
+                             AiProviderStateService aiProviderStateService,
+                             ObservationRegistry observationRegistry,
+                             Function<String, String> envLookup) {
         this.aiProviderStateService = aiProviderStateService;
         this.envLookup = envLookup;
-        this.runtimeFactory = new AiProviderRuntimeFactory(
-                Math.max(2, aiProperties.getRequestTimeoutSeconds()),
-                toolCallingManager,
-                retryTemplate,
-                observationRegistry,
-                restClientBuilderProvider,
-                webClientBuilderProvider
-        );
+        this.runtimeFactory = new AiProviderRuntimeFactory(aiProperties, observationRegistry);
         this.providers = new LinkedHashMap<>();
 
         registerProvider("primary", aiProperties.getProviders().getPrimary());
@@ -392,15 +365,6 @@ public class AiProviderService {
         );
     }
 
-    static String sanitizeBaseUrl(String baseUrl) {
-        return AiProviderRuntimeFactory.sanitizeBaseUrl(baseUrl);
-    }
-
-    static RequestPaths resolveApiPaths(String baseUrl) {
-        AiProviderPaths paths = AiProviderRuntimeFactory.resolveApiPaths(baseUrl);
-        return new RequestPaths(paths.completionsPath(), paths.embeddingsPath());
-    }
-
     private String chooseProvider(List<AiProviderRuntime> matches, String preferredProviderId, String currentProviderId) {
         if (matches == null || matches.isEmpty()) {
             return "";
@@ -541,12 +505,16 @@ public class AiProviderService {
                                List<String> availableModels) {
     }
 
-    record RequestPaths(String completionsPath, String embeddingsPath) {
-    }
-
     public record ProviderModelTarget(String providerId, String model) {
     }
 
     private record StartupModelChoice(String model, boolean repaired) {
+    }
+
+    @Override
+    public void destroy() {
+        for (AiProviderRuntime runtime : providers.values()) {
+            runtime.close();
+        }
     }
 }
